@@ -1,0 +1,41 @@
+{
+  "manifestVersion": 2,
+  "id": "guestbook",
+  "kind": "plugin",
+  "name": "Guestbook & Danmaku Wall",
+  "version": "1.0.0",
+  "author": "openRin",
+  "description": "Postcard guestbook wall with mood stickers, optional Danmaku strip, moderation, and owner replies",
+  "i18n": {
+    "en": {
+      "name": "Guestbook & Danmaku Wall",
+      "description": "Postcard guestbook wall with mood stickers, optional Danmaku strip, moderation, and owner replies"
+    },
+    "zh-CN": {
+      "name": "留言板与弹幕墙",
+      "description": "带心情贴纸、可选弹幕条、审核管理与站长回复的明信片式留言板"
+    },
+    "zh-TW": {
+      "name": "留言板與彈幕牆",
+      "description": "帶心情貼紙、可選彈幕條、審核管理與站長回覆的明信片式留言板"
+    },
+    "ja": {
+      "name": "ゲストブック・弾幕ウォール",
+      "description": "気分ステッカー、弾幕ストリップ、承認管理、オーナー返信を備えたポストカード型ゲストブック"
+    }
+  },
+  "defaultEnabled": true,
+  "islands": {
+    "guestbook": "./src/island.ts"
+  },
+  "server": "./src/server.ts",
+  "ssr": "./src/ssr.tsx",
+  "admin": "./src/admin.ts",
+  "migrations": "./src/migrations.ts",
+  "styles": "./src/styles.less",
+  "serverCapabilities": {
+    "routes": ["/v1/admin/guestbook", "/v1/guestbook"],
+    "publicReadRoutes": ["/v1/guestbook"],
+    "services": ["db", "router", "mcp"]
+  }
+}

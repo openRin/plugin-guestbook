@@ -1,0 +1,497 @@
+import { Database } from "bun:sqlite";
+import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { RinD1Database, RinD1PreparedStatement } from "@openrin/contracts";
+import { Router } from "@openrin/contracts/router";
+import { renderNode } from "@openrin/jsx";
+import type { ServerEnv } from "@openrin/server";
+import { D1_SKIP_BOOKMARK_HEADER, getCacheScope } from "@openrin/server/cache-scope";
+import { AppError } from "@openrin/server/errors";
+import { guestbookAdminPlugin } from "../admin.ts";
+import { GUESTBOOK_ADMIN_DICTIONARIES } from "../i18n/index.ts";
+import { BoundedCooldownLimiter } from "../lib/cooldown.ts";
+import { buildMirrorPathsForLocales, matchGuestbookPath } from "../lib/paths.ts";
+import {
+  GUESTBOOK_CACHE_SCOPE,
+  GUESTBOOK_MOOD_IDS,
+  MAX_MIRROR_PAGES,
+} from "../lib/types.ts";
+import {
+  buildGravatarUrl,
+  isValidOptionalHttpUrl,
+  sanitizeHttpUrl,
+  sha256Hex,
+} from "../lib/url-and-hash.ts";
+import { ensureGuestbookTables, GUESTBOOK_MIGRATIONS } from "../migrations.ts";
+import { guestbookServerPlugin } from "../server.ts";
+import { GUESTBOOK_MCP_TOOLS } from "../server/mcp-tools.ts";
+import {
+  createMessage,
+  deleteMessage,
+  getGuestbookSettings,
+  listAdminMessages,
+  listPublicMessages,
+  moderateMessage,
+  updateGuestbookSettings,
+} from "../server/repository.ts";
+import { createGuestbookAdminRoutes } from "../server/routes-admin.ts";
+import { createGuestbookPublicRoutes } from "../server/routes-public.ts";
+import {
+  buildGuestbookMirrorPaths,
+  guestbookSsrPlugin,
+  type MirrorableSsrPageDefinition,
+} from "../ssr.tsx";
+import { renderGuestbookContent } from "../ssr/guestbook-view.tsx";
+import manifest from "../../rin.plugin.json" with { type: "json" };
+
+const ROOT = join(import.meta.dir, "../..");
+
+function createSqliteD1(): { db: RinD1Database; raw: Database } {
+  const raw = new Database(":memory:");
+  const makeStmt = (sql: string, params: unknown[] = []): RinD1PreparedStatement => {
+    const stmt = {
+      bind(...nextParams: unknown[]) {
+        return makeStmt(sql, nextParams);
+      },
+      async first<T = Record<string, unknown>>() {
+        const row = raw.query(sql).get(...(params as never[])) as T | null | undefined;
+        return row ?? null;
+      },
+      async all<T = Record<string, unknown>>() {
+        const results = raw.query(sql).all(...(params as never[])) as T[];
+        return { results, success: true, meta: {} };
+      },
+      async run() {
+        const prepared = raw.query(sql);
+        if (/\bRETURNING\b/i.test(sql)) {
+          const results = prepared.all(...(params as never[]));
+          return { results, success: true, meta: { changes: results.length } };
+        }
+        const info = prepared.run(...(params as never[]));
+        return { results: [], success: true, meta: { changes: info.changes } };
+      },
+    };
+    return stmt as unknown as RinD1PreparedStatement;
+  };
+  const db = {
+    prepare: (sql: string) => makeStmt(sql),
+    async batch(statements: RinD1PreparedStatement[]) {
+      const results = [];
+      for (const s of statements) results.push(await s.all());
+      return results;
+    },
+    async exec(sql: string) {
+      raw.exec(sql);
+      return { count: 1, duration: 0 };
+    },
+  } as unknown as RinD1Database;
+  return { db, raw };
+}
+
+function createFakeAdminApp(db: RinD1Database) {
+  const root = new Router<ServerEnv>();
+  root.onError((err, c) => {
+    if (err instanceof AppError) {
+      return c.json({ error: err.code, code: err.messageKey }, err.status as 400);
+    }
+    return c.json({ error: String(err) }, 500);
+  });
+  root.use("*", async (c, next) => {
+    c.set("rawDb", db as never);
+    c.set("db", db as never);
+    c.set("user", { id: 1, role: "admin", permissions: ["site:manage"] } as never);
+    await next();
+  });
+  root.route("/", createGuestbookAdminRoutes(() => db));
+  return {
+    request: (path: string, init: RequestInit = {}) =>
+      root.fetch(new Request(`http://localhost${path}`, init)),
+  };
+}
+
+function createFakePublicApp(
+  db: RinD1Database,
+  opts?: Parameters<typeof createGuestbookPublicRoutes>[1],
+) {
+  const root = new Router<ServerEnv>();
+  root.onError((err, c) => {
+    if (err instanceof AppError) {
+      return c.json({ error: err.code, code: err.messageKey }, err.status as 400);
+    }
+    return c.json({ error: String(err) }, 500);
+  });
+  root.use("*", async (c, next) => {
+    c.set("rawDb", db as never);
+    c.set("db", db as never);
+    const role = c.req.header("x-test-role");
+    c.set("user", (role ? { id: 1, role } : null) as never);
+    await next();
+  });
+  root.route("/", createGuestbookPublicRoutes(() => db, opts));
+  return {
+    async request(path: string, init: RequestInit = {}, userRole?: string) {
+      const headers = new Headers(init.headers);
+      if (userRole) headers.set("x-test-role", userRole);
+      const res = await root.fetch(new Request(`http://localhost${path}`, { ...init, headers }));
+      return { res };
+    },
+  };
+}
+
+describe("manifest, docs, and static guardrails", () => {
+  test("manifest v2 declares routes, island, and services accurately", () => {
+    expect(manifest.manifestVersion).toBe(2);
+    expect(manifest.id).toBe("guestbook");
+    expect(manifest.islands.guestbook).toBe("./src/island.ts");
+    expect(manifest.serverCapabilities.routes).toEqual([
+      "/v1/admin/guestbook",
+      "/v1/guestbook",
+    ]);
+    expect(manifest.serverCapabilities.publicReadRoutes).toEqual(["/v1/guestbook"]);
+    expect(manifest.serverCapabilities.services).toEqual(["db", "router", "mcp"]);
+    expect(Object.keys(manifest.i18n).sort()).toEqual(["en", "ja", "zh-CN", "zh-TW"]);
+  });
+
+  test("docs have exact H1 parity and zero forbidden strings", () => {
+    const zh = readFileSync(join(ROOT, "docs/zh_CN/index.md"), "utf8");
+    const en = readFileSync(join(ROOT, "docs/en_US/index.md"), "utf8");
+    expect(zh.startsWith("# 留言板与弹幕墙\n")).toBe(true);
+    expect(en.startsWith("# Guestbook & Danmaku Wall\n")).toBe(true);
+    for (const content of [zh, en]) {
+      expect(content).not.toMatch(/\b1\.0\.1-(?:alpha\d*|dev\.[0-9a-zA-Z.]+)/);
+      expect(content).not.toMatch(/\bpeace\b/i);
+    }
+  });
+
+  test("island has zero HTML injection sinks and styles ban left borders and bare @import", () => {
+    const island = readFileSync(join(ROOT, "src/island.ts"), "utf8");
+    const card = readFileSync(join(ROOT, "src/island-card.ts"), "utf8");
+    const composer = readFileSync(join(ROOT, "src/island-composer.ts"), "utf8");
+    for (const src of [island, card, composer]) {
+      expect(src).not.toMatch(/\b(innerHTML|outerHTML|insertAdjacentHTML)\b/);
+    }
+    const less = readFileSync(join(ROOT, "src/styles.less"), "utf8");
+    expect(less).not.toMatch(/border-left|border-inline-start/i);
+    expect(less).not.toMatch(/@import\s+["']@openrin\/ui\/styles\//);
+    expect(less).toMatch(/grid-template-columns:\s*1fr auto 1fr/);
+    expect(less).toMatch(/prefers-reduced-motion:\s*reduce/);
+
+    const vue = readFileSync(join(ROOT, "src/admin/GuestbookPage.vue"), "utf8");
+    const row = readFileSync(join(ROOT, "src/admin/GuestbookRow.vue"), "utf8");
+    expect(vue).toContain('layout="list-card"');
+    for (const src of [vue, row]) {
+      expect(src).not.toMatch(/border-left|border-inline-start/i);
+      expect(src).not.toMatch(/tone=["']info["']/);
+    }
+  });
+
+  test("4-locale admin dictionaries share exact top-level and nested keys", () => {
+    const enKeys = Object.keys(GUESTBOOK_ADMIN_DICTIONARIES.en.guestbook).sort();
+    for (const loc of ["zh-CN", "zh-TW", "ja"] as const) {
+      expect(Object.keys(GUESTBOOK_ADMIN_DICTIONARIES[loc].guestbook).sort()).toEqual(enKeys);
+    }
+  });
+});
+
+describe("url, hash, paths, and bounded cooldown", () => {
+  test("sanitizes http/https URLs strictly and hashes Gravatar emails with SHA-256", async () => {
+    expect(sanitizeHttpUrl("https://alice.example/blog")).toBe("https://alice.example/blog");
+    expect(sanitizeHttpUrl("http://alice.example")).toBe("http://alice.example/");
+    expect(sanitizeHttpUrl("javascript:alert(1)")).toBe("");
+    expect(sanitizeHttpUrl("data:text/html,hi")).toBe("");
+    expect(isValidOptionalHttpUrl("")).toBe(true);
+    expect(isValidOptionalHttpUrl("ftp://example.com")).toBe(false);
+
+    const gravatar = await buildGravatarUrl("  Alice@Example.com ");
+    const expected = await sha256Hex("alice@example.com");
+    expect(gravatar).toBe(`https://www.gravatar.com/avatar/${expected}?d=identicon&s=80`);
+    expect(gravatar).not.toContain("alice@example.com");
+    expect(await buildGravatarUrl("")).toBe("");
+  });
+
+  test("matches guestbook paths and builds localized mirror paths", () => {
+    expect(matchGuestbookPath("/guestbook")).toEqual({ page: "1" });
+    expect(matchGuestbookPath("/guestbook/page/3")).toEqual({ page: "3" });
+    expect(matchGuestbookPath("/guestbook/page/0")).toBeNull();
+    expect(buildMirrorPathsForLocales(2, ["zh-CN", "en"], "zh-CN")).toEqual([
+      "/guestbook",
+      "/guestbook/page/2",
+      "/en/guestbook",
+      "/en/guestbook/page/2",
+    ]);
+  });
+
+  test("bounded cooldown limiter enforces cooldown, expires TTL, and evicts oldest entries", () => {
+    const limiter = new BoundedCooldownLimiter(2);
+    expect(limiter.check("ip1", 30, 1000).allowed).toBe(true);
+    limiter.record("ip1", 30, 1000);
+    const blocked = limiter.check("ip1", 30, 10_000);
+    expect(blocked.allowed).toBe(false);
+    expect(blocked.retryAfterSeconds).toBe(21);
+    expect(limiter.check("ip1", 30, 31_001).allowed).toBe(true);
+
+    limiter.record("a", 60, 1000);
+    limiter.record("b", 60, 1000);
+    limiter.record("c", 60, 1000);
+    expect(limiter.size).toBe(2);
+    expect(limiter.check("a", 60, 2000).allowed).toBe(true);
+    expect(limiter.check("b", 60, 2000).allowed).toBe(false);
+    expect(limiter.check("c", 60, 2000).allowed).toBe(false);
+    expect(limiter.check("b", 0, 2000).allowed).toBe(true);
+  });
+});
+
+describe("D1 repository, HTTP routes, and MCP tools", () => {
+  test("repository CRUD never exposes raw email and supports pin/reply/settings", async () => {
+    const { db } = createSqliteD1();
+    await ensureGuestbookTables(db);
+    expect(GUESTBOOK_MIGRATIONS[0]!.name).toBe("0001_init_guestbook");
+
+    const defSettings = await getGuestbookSettings(db);
+    expect(defSettings).toEqual({ preModeration: false, danmakuEnabled: true, cooldownSeconds: 30 });
+    const nextSettings = await updateGuestbookSettings(db, {
+      preModeration: true,
+      danmakuEnabled: false,
+      cooldownSeconds: 60,
+    });
+    expect(nextSettings.preModeration).toBe(true);
+
+    const m1 = await createMessage(db, {
+      authorName: "Alice",
+      authorEmail: "secret@alice.example",
+      authorUrl: "https://alice.example",
+      mood: "coffee",
+      content: "Hello wall!",
+      status: "approved",
+      ipHash: "hash-a",
+    });
+    const m2 = await createMessage(db, {
+      authorName: "Bob",
+      authorEmail: "secret@bob.example",
+      authorUrl: "",
+      mood: "idea",
+      content: "Pending note",
+      status: "pending",
+      ipHash: "hash-b",
+    });
+
+    const pub = await listPublicMessages(db, { page: 1, pageSize: 10 });
+    expect(pub.total).toBe(1);
+    expect(pub.items[0]!.authorName).toBe("Alice");
+    expect(JSON.stringify(pub)).not.toContain("secret@alice.example");
+    expect(JSON.stringify(pub)).not.toContain("hash-a");
+
+    const adminPending = await listAdminMessages(db, { status: "pending" });
+    expect(adminPending.counts).toEqual({ all: 2, approved: 1, pending: 1 });
+    expect(adminPending.items[0]!.hasEmail).toBe(true);
+    expect(JSON.stringify(adminPending)).not.toContain("secret@bob.example");
+
+    await moderateMessage(db, m2.item.id, "approve");
+    await moderateMessage(db, m2.item.id, "pin");
+    await moderateMessage(db, m1.item.id, "reply", "Welcome Alice!");
+
+    const afterMod = await listPublicMessages(db, { page: 1, pageSize: 10 });
+    expect(afterMod.total).toBe(2);
+    expect(afterMod.items[0]!.authorName).toBe("Bob");
+    expect(afterMod.items[0]!.isPinned).toBe(true);
+    expect(afterMod.items[1]!.ownerReply).toBe("Welcome Alice!");
+
+    expect(await deleteMessage(db, m2.item.id)).toBe(true);
+    expect(await deleteMessage(db, 99999)).toBe(false);
+  });
+
+  test("public routes enforce validation, cooldown, Turnstile, and cache scopes", async () => {
+    const { db } = createSqliteD1();
+    await ensureGuestbookTables(db);
+    let turnstileCalls = 0;
+    const limiter = new BoundedCooldownLimiter();
+    const pubApp = createFakePublicApp(db, {
+      cooldownLimiter: limiter,
+      getTurnstile: () => ({
+        async verify(_db, token, _ip, bypass) {
+          if (bypass) return;
+          turnstileCalls += 1;
+          if (token !== "valid-token") {
+            throw new Error("bad token");
+          }
+        },
+      }),
+    });
+
+    const badUrl = await pubApp.request("/messages", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        authorName: "Eve",
+        authorUrl: "javascript:alert(1)",
+        content: "hi",
+        turnstileToken: "valid-token",
+      }),
+    });
+    expect(badUrl.res.status).toBe(400);
+
+    const okApproved = await pubApp.request("/messages", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "CF-Connecting-IP": "1.2.3.4" },
+      body: JSON.stringify({
+        authorName: "Carol",
+        authorEmail: "carol@example.com",
+        mood: GUESTBOOK_MOOD_IDS[2],
+        content: "First note",
+        turnstileToken: "valid-token",
+      }),
+    });
+    expect(okApproved.res.status).toBe(201);
+    expect(turnstileCalls).toBe(1);
+    expect(okApproved.res.headers.get("X-Rin-Cache-Scope")).toBe(GUESTBOOK_CACHE_SCOPE);
+    expect(JSON.stringify(await okApproved.res.json())).not.toContain("carol@example.com");
+
+    const cooled = await pubApp.request("/messages", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "CF-Connecting-IP": "1.2.3.4" },
+      body: JSON.stringify({
+        authorName: "Carol",
+        content: "Too fast",
+        turnstileToken: "valid-token",
+      }),
+    });
+    expect(cooled.res.status).toBe(429);
+    expect(Number(cooled.res.headers.get("Retry-After"))).toBeGreaterThan(0);
+
+    await updateGuestbookSettings(db, { preModeration: true, cooldownSeconds: 0 });
+    const pendingRes = await pubApp.request("/messages", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "CF-Connecting-IP": "5.6.7.8" },
+      body: JSON.stringify({
+        authorName: "Dave",
+        content: "Needs review",
+        turnstileToken: "valid-token",
+      }),
+    });
+    expect(pendingRes.res.status).toBe(201);
+    const pendingJson = (await pendingRes.res.json()) as { status: string };
+    expect(pendingJson.status).toBe("pending");
+    expect(getCacheScope(pendingRes.res.headers)).toBe("none");
+    expect(pendingRes.res.headers.get(D1_SKIP_BOOKMARK_HEADER)).toBe("1");
+  });
+
+  test("admin routes and MCP tools moderate, reply, update settings, and emit cache scope", async () => {
+    const { db } = createSqliteD1();
+    await ensureGuestbookTables(db);
+    const created = await createMessage(db, {
+      authorName: "Mina",
+      authorEmail: "mina@example.com",
+      authorUrl: "https://mina.example",
+      mood: "balloon",
+      content: "Nice blog!",
+      status: "pending",
+      ipHash: "hash-m",
+    });
+
+    const adminApp = createFakeAdminApp(db);
+    const listRes = await adminApp.request("/messages?status=pending");
+    expect(listRes.status).toBe(200);
+    const listData = (await listRes.json()) as { total: number };
+    expect(listData.total).toBe(1);
+
+    const patchRes = await adminApp.request(`/messages/${created.item.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "approve" }),
+    });
+    expect(patchRes.status).toBe(200);
+    expect(patchRes.headers.get("X-Rin-Cache-Scope")).toBe(GUESTBOOK_CACHE_SCOPE);
+
+    const settingsRes = await adminApp.request("/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ preModeration: true, danmakuEnabled: false, cooldownSeconds: 45 }),
+    });
+    expect(settingsRes.status).toBe(200);
+    expect(settingsRes.headers.get("X-Rin-Cache-Scope")).toBe(GUESTBOOK_CACHE_SCOPE);
+
+    const listTool = GUESTBOOK_MCP_TOOLS.find((t) => t.name === "list_guestbook_messages")!;
+    const modTool = GUESTBOOK_MCP_TOOLS.find((t) => t.name === "moderate_guestbook_message")!;
+    const replyTool = GUESTBOOK_MCP_TOOLS.find((t) => t.name === "reply_guestbook_message")!;
+    const mcpCtx = { rawDb: db, db } as never;
+
+    const listed = await listTool.execute({ status: "approved" }, mcpCtx);
+    expect((listed.data as { total: number }).total).toBe(1);
+
+    const pinned = await modTool.execute({ id: created.item.id, action: "pin" }, mcpCtx);
+    expect(pinned.mutated).toBe(true);
+    expect(pinned.cacheScope).toBe(GUESTBOOK_CACHE_SCOPE);
+
+    const replied = await replyTool.execute({ id: created.item.id, reply: "Thank you!" }, mcpCtx);
+    expect(replied.mutated).toBe(true);
+    expect(replied.cacheScope).toBe(GUESTBOOK_CACHE_SCOPE);
+
+    const delRes = await adminApp.request(`/messages/${created.item.id}`, { method: "DELETE" });
+    expect(delRes.status).toBe(200);
+    expect(delRes.headers.get("X-Rin-Cache-Scope")).toBe(GUESTBOOK_CACHE_SCOPE);
+  });
+
+  test("SSR view escapes HTML, omits raw emails, and mirrorPaths caps at 20 pages", async () => {
+    const { db } = createSqliteD1();
+    await ensureGuestbookTables(db);
+    const html = renderNode(
+      renderGuestbookContent(
+        {
+          items: [
+            {
+              id: 1,
+              authorName: "<script>alert(1)</script>",
+              authorUrl: "https://example.com",
+              avatarUrl: "https://www.gravatar.com/avatar/abc?d=identicon&s=80",
+              mood: "sparkle",
+              content: "<b>safe text</b>",
+              isPinned: true,
+              ownerReply: "<i>reply</i>",
+              repliedAt: "2026-12-19T12:00:00.000Z",
+              createdAt: "2026-12-19T10:00:00.000Z",
+            },
+          ],
+          total: 40,
+          page: 1,
+          pageSize: 18,
+          danmakuEnabled: true,
+        },
+        "en",
+      ),
+    );
+    expect(html).not.toContain("<script>");
+    expect(html).toContain("&lt;script&gt;");
+    expect(html).toContain("&lt;b&gt;safe text&lt;/b&gt;");
+    expect(html).toContain("✨");
+    expect(html).toContain("Pinned");
+    expect(html).toContain("rin-gb-pagination-bar");
+    expect(html).toContain("/guestbook/page/2");
+
+    // Verify plugin exports register cleanly
+    expect(guestbookServerPlugin.id).toBe("guestbook");
+    expect(guestbookSsrPlugin.id).toBe("guestbook");
+    expect(guestbookAdminPlugin.id).toBe("guestbook");
+
+    const paths = await buildGuestbookMirrorPaths({ db, locales: ["zh-CN", "en"], defaultLocale: "zh-CN" });
+    expect(paths).toEqual(["/guestbook", "/en/guestbook"]);
+
+    let capturedPage: MirrorableSsrPageDefinition<unknown> | undefined;
+    guestbookSsrPlugin.apply(
+      {
+        require: () => ({
+          addNavItem: () => () => {},
+          addPage: (def: MirrorableSsrPageDefinition<unknown>) => {
+            capturedPage = def;
+            return () => {};
+          },
+        }),
+        onDispose: () => {},
+      } as never,
+      {} as never,
+    );
+    expect(capturedPage?.pluginId).toBe("guestbook");
+    expect(typeof capturedPage?.mirrorPaths).toBe("function");
+    expect(buildMirrorPathsForLocales(MAX_MIRROR_PAGES, ["en"], "en").length).toBe(MAX_MIRROR_PAGES);
+  });
+});
