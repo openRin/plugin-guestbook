@@ -12,10 +12,12 @@ import { guestbookAdminPlugin } from "../admin.ts";
 import { GUESTBOOK_ADMIN_DICTIONARIES } from "../i18n/index.ts";
 import { BoundedCooldownLimiter } from "../lib/cooldown.ts";
 import { buildMirrorPathsForLocales, matchGuestbookPath } from "../lib/paths.ts";
+import { createDanmakuEngine } from "../island-danmaku.ts";
 import {
   GUESTBOOK_CACHE_SCOPE,
   GUESTBOOK_MOOD_IDS,
   MAX_MIRROR_PAGES,
+  type GuestbookPublicMessageDTO,
 } from "../lib/types.ts";
 import {
   buildGravatarUrl,
@@ -166,9 +168,10 @@ describe("manifest, docs, and static guardrails", () => {
 
   test("island has zero HTML injection sinks and styles ban left borders and bare @import", () => {
     const island = readFileSync(join(ROOT, "src/island.ts"), "utf8");
+    const danmaku = readFileSync(join(ROOT, "src/island-danmaku.ts"), "utf8");
     const card = readFileSync(join(ROOT, "src/island-card.ts"), "utf8");
     const composer = readFileSync(join(ROOT, "src/island-composer.ts"), "utf8");
-    for (const src of [island, card, composer]) {
+    for (const src of [island, danmaku, card, composer]) {
       expect(src).not.toMatch(/\b(innerHTML|outerHTML|insertAdjacentHTML)\b/);
     }
     const less = readFileSync(join(ROOT, "src/styles.less"), "utf8");
@@ -176,6 +179,12 @@ describe("manifest, docs, and static guardrails", () => {
     expect(less).not.toMatch(/@import\s+["']@openrin\/ui\/styles\//);
     expect(less).toMatch(/grid-template-columns:\s*1fr auto 1fr/);
     expect(less).toMatch(/prefers-reduced-motion:\s*reduce/);
+    expect(less).not.toContain("rin-gb-danmaku-track");
+    expect(less).not.toContain("rin-gb-danmaku-pill");
+    expect(less).not.toContain("rin-gb-marquee");
+    expect(less).toContain(".rin-gb-danmaku-stage");
+    expect(less).toContain(".rin-gb-danmaku-bullet");
+    expect(less).toContain("@keyframes rin-gb-fly");
 
     const vue = readFileSync(join(ROOT, "src/admin/GuestbookPage.vue"), "utf8");
     const row = readFileSync(join(ROOT, "src/admin/GuestbookRow.vue"), "utf8");
@@ -467,6 +476,20 @@ describe("D1 repository, HTTP routes, and MCP tools", () => {
     expect(html).toContain("Pinned");
     expect(html).toContain("rin-gb-pagination-bar");
     expect(html).toContain("/guestbook/page/2");
+    expect(html).toContain('class="rin-gb-danmaku-stage"');
+    expect(html).toContain('data-gb-danmaku="true"');
+    expect(html).toContain('aria-hidden="true"');
+    expect(html).not.toContain("rin-gb-danmaku-track");
+    expect(html).not.toContain("rin-gb-danmaku-pill");
+
+    const disabledHtml = renderNode(
+      renderGuestbookContent(
+        { items: [], total: 0, page: 1, pageSize: 18, danmakuEnabled: false },
+        "en",
+      ),
+    );
+    expect(disabledHtml).toContain("rin-gb-danmaku-stage");
+    expect(disabledHtml).toMatch(/class="rin-gb-danmaku-stage"[^>]*hidden/);
 
     // Verify plugin exports register cleanly
     expect(guestbookServerPlugin.id).toBe("guestbook");
@@ -493,5 +516,168 @@ describe("D1 repository, HTTP routes, and MCP tools", () => {
     expect(capturedPage?.pluginId).toBe("guestbook");
     expect(typeof capturedPage?.mirrorPaths).toBe("function");
     expect(buildMirrorPathsForLocales(MAX_MIRROR_PAGES, ["en"], "en").length).toBe(MAX_MIRROR_PAGES);
+  });
+
+  test("danmaku lane engine enforces <= 12 node cap, lifecycle, and reduced motion", () => {
+    interface FakeEl {
+      tagName: string;
+      className: string;
+      textContent: string;
+      hidden: boolean;
+      offsetWidth: number;
+      dataset: Record<string, string>;
+      style: Record<string, string>;
+      attributes: Record<string, string>;
+      children: FakeEl[];
+      parent: FakeEl | null;
+      listeners: Map<string, Array<() => void>>;
+      setAttribute(name: string, value: string): void;
+      appendChild(child: FakeEl): FakeEl;
+      replaceChildren(...next: FakeEl[]): void;
+      remove(): void;
+      addEventListener(type: string, cb: () => void): void;
+      dispatch(type: string): void;
+      matches(): boolean;
+    }
+
+    const makeEl = (tag: string): FakeEl => {
+      const node: FakeEl = {
+        tagName: tag.toUpperCase(),
+        className: "",
+        textContent: "",
+        hidden: false,
+        offsetWidth: 0,
+        dataset: {},
+        style: {},
+        attributes: {},
+        children: [],
+        parent: null,
+        listeners: new Map(),
+        setAttribute(name, value) {
+          this.attributes[name] = value;
+        },
+        appendChild(child) {
+          child.parent = this;
+          this.children.push(child);
+          return child;
+        },
+        replaceChildren(...next) {
+          for (const prev of this.children) prev.parent = null;
+          this.children = [];
+          for (const child of next) this.appendChild(child);
+        },
+        remove() {
+          if (!this.parent) return;
+          this.parent.children = this.parent.children.filter((c) => c !== this);
+          this.parent = null;
+        },
+        addEventListener(type, cb) {
+          const list = this.listeners.get(type) ?? [];
+          list.push(cb);
+          this.listeners.set(type, list);
+        },
+        dispatch(type) {
+          const list = this.listeners.get(type) ?? [];
+          this.listeners.delete(type);
+          for (const cb of list) cb();
+        },
+        matches: () => false,
+      };
+      return node;
+    };
+
+    const g = globalThis as unknown as {
+      window?: unknown;
+      document?: unknown;
+    };
+    const prevWindow = g.window;
+    const prevDocument = g.document;
+    let reducedMotion = false;
+    const docListeners = new Map<string, number>();
+
+    g.document = {
+      hidden: false,
+      createElement: (tag: string) => makeEl(tag),
+      addEventListener: (type: string) => docListeners.set(type, (docListeners.get(type) ?? 0) + 1),
+      removeEventListener: (type: string) => docListeners.set(type, Math.max(0, (docListeners.get(type) ?? 0) - 1)),
+    };
+    g.window = {
+      innerWidth: 1280,
+      matchMedia: () => ({
+        get matches() {
+          return reducedMotion;
+        },
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      }),
+    };
+
+    const makeItem = (id: number, content = "Hello danmaku!"): GuestbookPublicMessageDTO => ({
+      id,
+      authorName: `User${id}`,
+      authorUrl: "",
+      avatarUrl: "",
+      mood: "sparkle",
+      content,
+      isPinned: false,
+      ownerReply: "",
+      repliedAt: null,
+      createdAt: "2026-12-20T00:00:00.000Z",
+    });
+
+    try {
+      const stage = makeEl("div");
+      const engine = createDanmakuEngine(stage as unknown as HTMLElement);
+      expect(stage.hidden).toBe(false);
+
+      // First 4 immediate launches spread across all 4 desktop lanes
+      for (let i = 1; i <= 4; i += 1) engine.launchImmediate(makeItem(i));
+      expect(stage.children.length).toBe(4);
+      const tops = new Set(stage.children.map((c) => c.style.top));
+      expect(tops).toEqual(new Set(["6%", "30%", "54%", "78%"]));
+
+      // Long content is truncated to <= 48 chars
+      engine.launchImmediate(makeItem(5, "A".repeat(80)));
+      const textNode = stage.children[stage.children.length - 1]!.children[2]!;
+      expect(textNode.textContent.length).toBeLessThanOrEqual(48);
+
+      // Hard cap at <= 12 active DOM nodes
+      for (let i = 6; i <= 20; i += 1) engine.launchImmediate(makeItem(i));
+      expect(stage.children.length).toBe(12);
+
+      // animationend removes bullet cleanly
+      const victim = stage.children[0]!;
+      victim.dispatch("animationend");
+      expect(stage.children.length).toBe(11);
+
+      // Disable clears and hides stage
+      engine.setEnabled(false);
+      expect(stage.hidden).toBe(true);
+      expect(stage.children.length).toBe(0);
+
+      // Reduced motion keeps stage hidden and blocks launches
+      reducedMotion = true;
+      engine.setEnabled(true);
+      expect(stage.hidden).toBe(true);
+      engine.launchImmediate(makeItem(99));
+      expect(stage.children.length).toBe(0);
+
+      engine.destroy();
+      expect(docListeners.get("visibilitychange")).toBe(0);
+
+      // Mobile viewport (< 640px) uses 3 lanes
+      reducedMotion = false;
+      (g.window as { innerWidth: number }).innerWidth = 390;
+      const mobileStage = makeEl("div");
+      const mobileEngine = createDanmakuEngine(mobileStage as unknown as HTMLElement);
+      for (let i = 1; i <= 3; i += 1) mobileEngine.launchImmediate(makeItem(i));
+      expect(new Set(mobileStage.children.map((c) => c.style.top))).toEqual(
+        new Set(["10%", "42%", "74%"]),
+      );
+      mobileEngine.destroy();
+    } finally {
+      g.window = prevWindow;
+      g.document = prevDocument;
+    }
   });
 });

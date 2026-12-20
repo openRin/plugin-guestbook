@@ -1,7 +1,8 @@
 import { getGuestbookCopy } from "./i18n/public.ts";
-import { appendAll, buildGuestbookCard, el } from "./island-card.ts";
+import { buildGuestbookCard, el } from "./island-card.ts";
 import { openGuestbookComposer } from "./island-composer.ts";
-import { DANMAKU_SAMPLE_SIZE, getMoodEmoji, type GuestbookPublicMessageDTO } from "./lib/types.ts";
+import { createDanmakuEngine } from "./island-danmaku.ts";
+import type { GuestbookPublicMessageDTO } from "./lib/types.ts";
 
 export interface GuestbookIslandProps {
   page?: number;
@@ -45,11 +46,11 @@ export async function mountGuestbookIsland(
   const countEl = container.querySelector<HTMLElement>("[data-gb-count]");
   const paginationEl = container.querySelector<HTMLElement>("[data-gb-pagination]");
   const danmakuEl = container.querySelector<HTMLElement>("[data-gb-danmaku]");
-  const danmakuTrack = container.querySelector<HTMLElement>("[data-gb-danmaku-track]");
   const danmakuToggle = container.querySelector<HTMLButtonElement>("[data-gb-danmaku-toggle]");
   const danmakuLabel = container.querySelector<HTMLElement>("[data-gb-danmaku-label]");
   const openComposerBtn = container.querySelector<HTMLButtonElement>("[data-gb-open-composer]");
   if (!listEl) return;
+  const danmakuEngine = danmakuEl ? createDanmakuEngine(danmakuEl) : null;
 
   const ds = container.dataset;
   const locale = props.locale || ds.gbLocale || "zh-CN";
@@ -62,47 +63,19 @@ export async function mountGuestbookIsland(
   let currentTotal = Number(ds.gbTotal ?? "0") || 0;
   let danmakuOn = ds.gbDanmakuEnabled !== "false";
   let userToggledDanmaku = false;
-  let hasFetched = false;
   let currentItems: GuestbookPublicMessageDTO[] = [];
   let controller: AbortController | null = null;
 
-  const syncDanmaku = (items: GuestbookPublicMessageDTO[], rebuild = true) => {
+  const syncDanmaku = (items: GuestbookPublicMessageDTO[]) => {
     if (danmakuToggle) danmakuToggle.setAttribute("aria-pressed", danmakuOn ? "true" : "false");
     if (danmakuLabel) {
       danmakuLabel.textContent = danmakuOn
         ? (ds.gbDanmakuOn ?? copy.danmakuOn)
         : (ds.gbDanmakuOff ?? copy.danmakuOff);
     }
-    if (!danmakuEl || !danmakuTrack) return;
-    if (!rebuild && !hasFetched) {
-      danmakuEl.hidden = !danmakuOn || danmakuTrack.childElementCount === 0;
-      return;
-    }
-    const sample = items.slice(0, DANMAKU_SAMPLE_SIZE);
-    if (!danmakuOn || sample.length === 0) {
-      danmakuEl.hidden = true;
-      return;
-    }
-    danmakuEl.hidden = false;
-    const makePill = (item: GuestbookPublicMessageDTO, decorative = false) => {
-      const pill = el("span", "rin-gb-danmaku-pill");
-      if (decorative) pill.setAttribute("aria-hidden", "true");
-      const emoji = el("span", "rin-gb-danmaku-emoji", getMoodEmoji(item.mood));
-      emoji.setAttribute("aria-hidden", "true");
-      appendAll(
-        pill,
-        emoji,
-        el("span", "rin-gb-danmaku-text", `${item.authorName}: ${item.content.slice(0, 48)}`),
-      );
-      return pill;
-    };
-    const shouldAnimate = sample.length >= 3;
-    danmakuTrack.dataset.static = shouldAnimate ? "false" : "true";
-    const nodes = sample.map((item) => makePill(item));
-    if (shouldAnimate) {
-      for (const item of sample) nodes.push(makePill(item, true));
-    }
-    danmakuTrack.replaceChildren(...nodes);
+    if (!danmakuEngine) return;
+    danmakuEngine.setEnabled(danmakuOn);
+    danmakuEngine.setItems(items);
   };
 
   const renderList = (items: GuestbookPublicMessageDTO[]) => {
@@ -188,7 +161,6 @@ export async function mountGuestbookIsland(
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = (await res.json()) as MessagesResponse;
       if (active.signal.aborted) return;
-      hasFetched = true;
       currentPage = data.page;
       currentTotal = data.total;
       currentItems = data.items;
@@ -199,7 +171,7 @@ export async function mountGuestbookIsland(
         countEl.textContent = fmtTpl(ds.gbCountTpl ?? copy.countLabel, { count: data.total });
       }
       renderList(data.items);
-      syncDanmaku(data.items, true);
+      syncDanmaku(data.items);
       renderPagination(data.page, data.total);
       if (mode === "push") {
         window.history.pushState({ page: data.page }, "", buildHref(prefix, data.page));
@@ -215,7 +187,7 @@ export async function mountGuestbookIsland(
     userToggledDanmaku = true;
     danmakuOn = !danmakuOn;
     ds.gbDanmakuEnabled = danmakuOn ? "true" : "false";
-    syncDanmaku(currentItems, hasFetched);
+    syncDanmaku(currentItems);
   });
 
   openComposerBtn?.addEventListener("click", () => {
@@ -227,12 +199,14 @@ export async function mountGuestbookIsland(
         if (currentPage === 1) {
           currentItems = [item, ...currentItems].slice(0, pageSize);
           renderList(currentItems);
-          syncDanmaku(currentItems, true);
+          danmakuEngine?.launchImmediate(item);
+          syncDanmaku(currentItems);
           renderPagination(1, currentTotal);
           if (countEl) {
             countEl.textContent = fmtTpl(ds.gbCountTpl ?? copy.countLabel, { count: currentTotal });
           }
         } else {
+          danmakuEngine?.launchImmediate(item);
           void loadPage(1, "push");
         }
       },

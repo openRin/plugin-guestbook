@@ -5,7 +5,7 @@
 ## Highlights
 
 - **Postcard grid & above-the-fold layout**: Pure-white rounded note cards with subtle 1px borders display a mood sticker (`✨`, `☕`, `🌿`, `🎈`, `💡`), avatar (initial or Gravatar SHA-256 hash — raw email is never exposed), optional website link, pinned badge, and inline owner reply. The top bar stays compact with a "Write a Note" modal trigger.
-- **Optional Danmaku strip**: A lightweight, toggleable floating note strip respects `prefers-reduced-motion` and uses zero Vue and zero `innerHTML`.
+- **Top-1/4 Viewport Danmaku Overlay**: A toggleable multi-lane floating danmaku overlay across the top 25% of the viewport (collision-free lane scheduling, hover-to-pause, instant launch for newly submitted notes) that respects `prefers-reduced-motion` and uses zero Vue and zero `innerHTML`.
 - **Privacy & safety**: Uses Web Crypto SHA-256 for Gravatar and IP hashes, validates `http://` / `https://` website URLs strictly, enforces a bounded per-IP cooldown `Map` (TTL + max-size eviction), and optionally verifies Turnstile tokens when the Turnstile service is available.
 - **R2 Static Mirror friendly**: Declares `pluginId: "guestbook"` and `mirrorPaths` (up to 20 pages per locale). The client island hydrates approved notes live via API and handles modal submissions. Approved writes and admin/MCP mutations emit `X-Rin-Cache-Scope: plugin:guestbook`; pending public submissions use `none` and skip D1 bookmarks.
 - **4-locale i18n & MCP tools**: Ships `en`, `zh-CN`, `zh-TW`, and `ja` dictionaries and registers `list_guestbook_messages`, `moderate_guestbook_message`, and `reply_guestbook_message`.

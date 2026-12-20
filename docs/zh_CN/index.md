@@ -5,7 +5,7 @@
 ## 核心亮点
 
 - **明信片卡片墙与首屏优先**：纯白圆角卡片搭配 1px 细边框展示心情贴纸（`✨`、`☕`、`🌿`、`🎈`、`💡`）、头像（首字母或 Gravatar SHA-256 哈希，绝不暴露原始邮箱）、可选个人网站链接、置顶徽章与站长回复；顶部工具栏保持紧凑，点击「写留言」通过弹窗提交。
-- **可选轻量弹幕条**：页面顶部提供可随时开关的轻量弹幕飘字条，尊重系统 `prefers-reduced-motion` 设置，零 Vue、零 `innerHTML`。
+- **顶部 1/4 视口弹幕层**：页面顶部 1/4 区域提供可随时开关的多泳道真实弹幕飘字层（防重叠调度、悬停暂停、新留言即时发射），尊重系统 `prefers-reduced-motion` 设置，零 Vue、零 `innerHTML`。
 - **隐私与安全防护**：使用 Web Crypto SHA-256 计算 Gravatar 哈希与 IP 哈希；严格校验 `http://` / `https://` 外链；内置有界 TTL/LRU 冷却限流 `Map`；若站点已启用 Turnstile 服务则自动衔接验证。
 - **R2 静态镜像友好**：声明 `pluginId: "guestbook"` 与 `mirrorPaths`（单语种最多 20 页）；前台交互岛在空闲时机水合，实时拉取已通过留言并支持弹窗提交；已通过写入与管理/MCP 变更发出 `X-Rin-Cache-Scope: plugin:guestbook`，待审核公开提交自动调用 `none` 与跳过书签。
 - **四语言与 MCP 集成**：内置 `en`、`zh-CN`、`zh-TW`、`ja` 完整词典，并注册 `list_guestbook_messages`、`moderate_guestbook_message`、`reply_guestbook_message` 三个 MCP 工具。

@@ -96,46 +96,6 @@ export function renderGuestbookContent(
             </Row>
           </Row>
 
-          <div
-            class="rin-gb-danmaku"
-            data-gb-danmaku="true"
-            aria-label="Danmaku notes"
-            hidden={!data.danmakuEnabled || data.items.length === 0 ? true : undefined}
-          >
-            <div
-              class="rin-gb-danmaku-track"
-              data-gb-danmaku-track="true"
-              data-static={data.items.length < 3 ? "true" : "false"}
-            >
-              {data.items.slice(0, 12).map((item) => (
-                <span key={`dm-${item.id}`} class="rin-gb-danmaku-pill">
-                  <span class="rin-gb-danmaku-emoji" aria-hidden="true">
-                    {getMoodEmoji(item.mood)}
-                  </span>
-                  <span class="rin-gb-danmaku-text">
-                    {`${item.authorName}: ${item.content.slice(0, 48)}`}
-                  </span>
-                </span>
-              ))}
-              {data.items.length >= 3
-                ? data.items.slice(0, 12).map((item) => (
-                    <span
-                      key={`dm-dup-${item.id}`}
-                      class="rin-gb-danmaku-pill"
-                      aria-hidden="true"
-                    >
-                      <span class="rin-gb-danmaku-emoji" aria-hidden="true">
-                        {getMoodEmoji(item.mood)}
-                      </span>
-                      <span class="rin-gb-danmaku-text">
-                        {`${item.authorName}: ${item.content.slice(0, 48)}`}
-                      </span>
-                    </span>
-                  ))
-                : null}
-            </div>
-          </div>
-
           <div data-gb-list="true">
             {data.items.length === 0 ? (
               <Surface variant="bordered" padding="lg" class="rin-gb-empty">
@@ -264,6 +224,13 @@ export function renderGuestbookContent(
 
           {islandNode ?? null}
         </Column>
+
+        <div
+          class="rin-gb-danmaku-stage"
+          data-gb-danmaku="true"
+          aria-hidden="true"
+          hidden={!data.danmakuEnabled ? true : undefined}
+        />
       </div>
     </Container>
   );
