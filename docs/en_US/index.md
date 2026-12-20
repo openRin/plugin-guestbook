@@ -10,6 +10,12 @@
 - **R2 Static Mirror friendly**: Declares `pluginId: "guestbook"` and `mirrorPaths` (up to 20 pages per locale). The client island hydrates approved notes live via API and handles modal submissions. Approved writes and admin/MCP mutations emit `X-Rin-Cache-Scope: plugin:guestbook`; pending public submissions use `none` and skip D1 bookmarks.
 - **4-locale i18n & MCP tools**: Ships `en`, `zh-CN`, `zh-TW`, and `ja` dictionaries and registers `list_guestbook_messages`, `moderate_guestbook_message`, and `reply_guestbook_message`.
 
+## Preview
+
+![Guestbook /guestbook postcard wall with top danmaku ticker and owner replies](/screenshots/plugin-guestbook-public.webp)
+
+![Guestbook admin moderation queue with pin and reply actions](/screenshots/plugin-guestbook-admin.webp)
+
 ## Install & Quick Setup
 
 1. Add the plugin to `RIN_PLUGINS` in your OpenRin deployment environment:

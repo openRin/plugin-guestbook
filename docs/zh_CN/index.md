@@ -10,6 +10,12 @@
 - **R2 静态镜像友好**：声明 `pluginId: "guestbook"` 与 `mirrorPaths`（单语种最多 20 页）；前台交互岛在空闲时机水合，实时拉取已通过留言并支持弹窗提交；已通过写入与管理/MCP 变更发出 `X-Rin-Cache-Scope: plugin:guestbook`，待审核公开提交自动调用 `none` 与跳过书签。
 - **四语言与 MCP 集成**：内置 `en`、`zh-CN`、`zh-TW`、`ja` 完整词典，并注册 `list_guestbook_messages`、`moderate_guestbook_message`、`reply_guestbook_message` 三个 MCP 工具。
 
+## 界面预览
+
+![留言板 /guestbook 明信片墙与顶部轻盈弹幕轮播](/screenshots/plugin-guestbook-public.webp)
+
+![留言板管理后台审核队列、置顶与快捷回复界面](/screenshots/plugin-guestbook-admin.webp)
+
 ## 安装与快速配置
 
 1. 在站点部署环境变量 `RIN_PLUGINS` 中加入本插件：
