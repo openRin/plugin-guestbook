@@ -116,12 +116,9 @@ export async function mountGuestbookIsland(
     paginationEl.hidden = false;
     const bar = el("div", "rin-gb-pagination-bar");
     if (page > 1) {
-      const prev = el(
-        "a",
-        "rin-gb-page-link rin-gb-page-prev",
-        ds.gbPrevLabel ?? copy.prevPage,
-        { gbPage: String(page - 1) },
-      );
+      const prev = el("a", "rin-gb-page-link rin-gb-page-prev", ds.gbPrevLabel ?? copy.prevPage, {
+        gbPage: String(page - 1),
+      });
       prev.href = buildHref(prefix, page - 1);
       prev.rel = "prev";
       bar.appendChild(prev);
@@ -135,12 +132,9 @@ export async function mountGuestbookIsland(
       ),
     );
     if (page < totalPages) {
-      const next = el(
-        "a",
-        "rin-gb-page-link rin-gb-page-next",
-        ds.gbNextLabel ?? copy.nextPage,
-        { gbPage: String(page + 1) },
-      );
+      const next = el("a", "rin-gb-page-link rin-gb-page-next", ds.gbNextLabel ?? copy.nextPage, {
+        gbPage: String(page + 1),
+      });
       next.href = buildHref(prefix, page + 1);
       next.rel = "next";
       bar.appendChild(next);

@@ -10,8 +10,8 @@ import {
   CreateGuestbookMessageSchema,
   GUESTBOOK_CACHE_SCOPE,
   MAX_PUBLIC_PAGE_SIZE,
-  PUBLIC_PAGE_SIZE,
   normalizeMood,
+  PUBLIC_PAGE_SIZE,
 } from "../lib/types.ts";
 import {
   computeIpHash,
@@ -20,11 +20,7 @@ import {
   sanitizeHttpUrl,
 } from "../lib/url-and-hash.ts";
 import { ensureGuestbookTables } from "../migrations.ts";
-import {
-  createMessage,
-  getGuestbookSettings,
-  listPublicMessages,
-} from "./repository.ts";
+import { createMessage, getGuestbookSettings, listPublicMessages } from "./repository.ts";
 
 export interface OptionalTurnstileService {
   verify(

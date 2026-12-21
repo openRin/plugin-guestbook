@@ -4,10 +4,7 @@ import { Avatar, Column, Container, Icon, Row, Surface, Text } from "@openrin/ui
 import { ExternalLink, MessageSquarePlus, Pin, Sparkles } from "lucide";
 import { getGuestbookCopy } from "../i18n/public.ts";
 import { buildGuestbookHref, getLocalePrefix } from "../lib/paths.ts";
-import {
-  getMoodEmoji,
-  type GuestbookPublicMessageDTO,
-} from "../lib/types.ts";
+import { type GuestbookPublicMessageDTO, getMoodEmoji } from "../lib/types.ts";
 import { getAuthorInitial, sanitizeHttpUrl } from "../lib/url-and-hash.ts";
 
 export interface GuestbookPageData {
@@ -85,11 +82,7 @@ export function renderGuestbookContent(
                   {data.danmakuEnabled ? copy.danmakuOn : copy.danmakuOff}
                 </span>
               </button>
-              <button
-                type="button"
-                class="rin-gb-write-btn"
-                data-gb-open-composer="true"
-              >
+              <button type="button" class="rin-gb-write-btn" data-gb-open-composer="true">
                 <Icon icon={MessageSquarePlus} size={14} />
                 <span>{copy.writeButton}</span>
               </button>
@@ -159,7 +152,12 @@ export function renderGuestbookContent(
                               <span>{copy.pinnedBadge}</span>
                             </span>
                           ) : null}
-                          <span class="rin-gb-mood" aria-label={item.mood} title={item.mood}>
+                          <span
+                            class="rin-gb-mood"
+                            role="img"
+                            aria-label={item.mood}
+                            title={item.mood}
+                          >
                             {moodEmoji}
                           </span>
                         </Row>

@@ -54,13 +54,7 @@ export const GUESTBOOK_STATUSES = ["approved", "pending"] as const;
 export type GuestbookStatus = (typeof GUESTBOOK_STATUSES)[number];
 export type GuestbookStatusFilter = "all" | GuestbookStatus;
 
-export const GUESTBOOK_MODERATE_ACTIONS = [
-  "approve",
-  "reject",
-  "pin",
-  "unpin",
-  "reply",
-] as const;
+export const GUESTBOOK_MODERATE_ACTIONS = ["approve", "reject", "pin", "unpin", "reply"] as const;
 export type GuestbookModerateAction = (typeof GUESTBOOK_MODERATE_ACTIONS)[number];
 
 export interface GuestbookSettings {
@@ -123,7 +117,9 @@ export const CreateGuestbookMessageSchema = v.object({
       v.trim(),
       v.maxLength(160),
       v.check(
-        (val) => val === "" || /^[\w+-]+(?:\.[\w+-]+)*@[\da-zA-Z]+(?:[.-][\da-zA-Z]+)*\.[a-zA-Z]{2,}$/.test(val),
+        (val) =>
+          val === "" ||
+          /^[\w+-]+(?:\.[\w+-]+)*@[\da-zA-Z]+(?:[.-][\da-zA-Z]+)*\.[a-zA-Z]{2,}$/.test(val),
         "Invalid email",
       ),
     ),

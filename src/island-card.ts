@@ -1,4 +1,4 @@
-import { getMoodEmoji, type GuestbookPublicMessageDTO } from "./lib/types.ts";
+import { type GuestbookPublicMessageDTO, getMoodEmoji } from "./lib/types.ts";
 import { getAuthorInitial, sanitizeHttpUrl } from "./lib/url-and-hash.ts";
 
 export function el<K extends keyof HTMLElementTagNameMap>(

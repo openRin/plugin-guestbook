@@ -5,11 +5,7 @@ import { defineSsrPlugin, type SsrPageDefinition } from "@openrin/plugin-kernel/
 import type { RinTheme, ThemeSiteViewModel } from "@openrin/theme-sdk";
 import { getGuestbookCopy, getGuestbookNavLabel } from "./i18n/public.ts";
 import { buildMirrorPathsForLocales, matchGuestbookPath } from "./lib/paths.ts";
-import {
-  GUESTBOOK_PLUGIN_ID,
-  MAX_MIRROR_PAGES,
-  PUBLIC_PAGE_SIZE,
-} from "./lib/types.ts";
+import { GUESTBOOK_PLUGIN_ID, MAX_MIRROR_PAGES, PUBLIC_PAGE_SIZE } from "./lib/types.ts";
 import { ensureGuestbookTables } from "./migrations.ts";
 import { countApprovedMessages, listPublicMessages } from "./server/repository.ts";
 import { type GuestbookPageData, renderGuestbookContent } from "./ssr/guestbook-view.tsx";
@@ -95,8 +91,7 @@ export const guestbookSsrPlugin = defineSsrPlugin({
         const locale = typeof s.locale === "string" ? s.locale : "zh-CN";
         const defaultLocale = typeof s.defaultLocale === "string" ? s.defaultLocale : locale;
         const copy = getGuestbookCopy(locale);
-        const turnstileSiteKey =
-          typeof s.turnstileSiteKey === "string" ? s.turnstileSiteKey : "";
+        const turnstileSiteKey = typeof s.turnstileSiteKey === "string" ? s.turnstileSiteKey : "";
 
         const islandNode = renderIsland({
           name: "guestbook:guestbook",

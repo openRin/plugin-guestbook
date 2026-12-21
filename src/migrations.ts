@@ -25,10 +25,7 @@ const INIT_STATEMENTS = [
   `CREATE INDEX IF NOT EXISTS idx_guestbook_messages_pin_created ON guestbook_messages (is_pinned DESC, created_at DESC)`,
 ] as const;
 
-export const GUESTBOOK_OWNED_TABLES = [
-  "guestbook_messages",
-  "guestbook_settings",
-] as const;
+export const GUESTBOOK_OWNED_TABLES = ["guestbook_messages", "guestbook_settings"] as const;
 
 export const GUESTBOOK_MIGRATIONS: readonly PluginMigration[] = [
   {

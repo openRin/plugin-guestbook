@@ -1,13 +1,7 @@
 <script setup lang="ts">
 import { useTopbarPublicLink } from "@openrin/admin-runtime";
 import { AdminListState, AdminPagination } from "@openrin/admin-ui";
-import {
-  RinButton,
-  RinColumn,
-  RinRow,
-  RinSegmented,
-  type RinSegmentedOption,
-} from "@openrin/ui";
+import { RinButton, RinColumn, RinRow, RinSegmented, type RinSegmentedOption } from "@openrin/ui";
 import { RefreshCw, Settings2 } from "lucide-vue-next";
 import { computed, defineAsyncComponent } from "vue";
 import type { GuestbookStatusFilter } from "../lib/types.ts";

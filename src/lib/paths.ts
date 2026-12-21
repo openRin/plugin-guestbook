@@ -29,11 +29,7 @@ export function getLocalePrefix(locale?: string, defaultLocale?: string): string
   return localized.endsWith("/guestbook") ? localized.slice(0, -"/guestbook".length) : "";
 }
 
-export function buildGuestbookHref(
-  page: number,
-  locale?: string,
-  defaultLocale?: string,
-): string {
+export function buildGuestbookHref(page: number, locale?: string, defaultLocale?: string): string {
   const safePage = Number.isSafeInteger(page) && page > 1 ? page : 1;
   const base = safePage > 1 ? `/guestbook/page/${safePage}` : "/guestbook";
   return localizeGuestbookPath(base, locale, defaultLocale);

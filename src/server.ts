@@ -60,10 +60,7 @@ export const guestbookServerPlugin = defineServerPlugin({
     }
 
     ctx.onDispose(
-      router.route(
-        "/v1/admin/guestbook",
-        createGuestbookAdminRoutes(() => dbService.raw) as never,
-      ),
+      router.route("/v1/admin/guestbook", createGuestbookAdminRoutes(() => dbService.raw) as never),
     );
     ctx.onDispose(
       router.route(
