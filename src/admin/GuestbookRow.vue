@@ -47,8 +47,8 @@ const { t } = useAdminI18n();
         >
           <ExternalLink :size="12" />
         </a>
-        <RinBadge :tone="item.status === 'approved' ? 'success' : 'warning'">
-          {{ item.status === 'approved' ? t('guestbook.statusApproved') : t('guestbook.statusPending') }}
+        <RinBadge v-if="item.status === 'pending'" tone="warning">
+          {{ t("guestbook.statusPending") }}
         </RinBadge>
         <RinBadge v-if="item.isPinned" tone="accent">
           {{ t("guestbook.badgePinned") }}
