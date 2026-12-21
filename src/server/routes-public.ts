@@ -1,7 +1,6 @@
 import type { RinD1Database } from "@openrin/contracts";
 import { Router } from "@openrin/contracts/router";
 import type { ServerEnv } from "@openrin/server";
-import { setCacheScope, skipD1Bookmark } from "@openrin/server/cache-scope";
 import { AppError, validateJson } from "@openrin/server/errors";
 import { rateLimit } from "@openrin/server/rate-limit";
 import { registerGuestbookServerErrors } from "../i18n/errors.ts";
@@ -9,7 +8,6 @@ import { BoundedCooldownLimiter } from "../lib/cooldown.ts";
 import {
   type CreateGuestbookMessageInput,
   CreateGuestbookMessageSchema,
-  GUESTBOOK_CACHE_SCOPE,
   MAX_PUBLIC_PAGE_SIZE,
   normalizeMood,
   PUBLIC_PAGE_SIZE,
@@ -96,8 +94,7 @@ export function createGuestbookPublicRoutes(
         const check = limiter.check(ipHash, settings.cooldownSeconds);
         if (!check.allowed) {
           c.header("Retry-After", String(check.retryAfterSeconds));
-          setCacheScope(c, "none");
-          skipD1Bookmark(c);
+          c.header("X-Rin-Skip-D1-Bookmark", "1");
           return c.json(
             {
               error: "TOO_MANY_REQUESTS",
@@ -124,11 +121,8 @@ export function createGuestbookPublicRoutes(
         limiter.record(ipHash, settings.cooldownSeconds);
       }
 
-      if (created.status === "approved") {
-        setCacheScope(c, GUESTBOOK_CACHE_SCOPE);
-      } else {
-        setCacheScope(c, "none");
-        skipD1Bookmark(c);
+      if (created.status !== "approved") {
+        c.header("X-Rin-Skip-D1-Bookmark", "1");
       }
 
       c.header("Cache-Control", "no-store");

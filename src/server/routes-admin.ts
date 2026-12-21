@@ -2,12 +2,10 @@ import type { RinD1Database } from "@openrin/contracts";
 import { Router } from "@openrin/contracts/router";
 import type { ServerEnv } from "@openrin/server";
 import { requirePermission } from "@openrin/server/auth";
-import { setCacheScope } from "@openrin/server/cache-scope";
 import { AppError, validateJson } from "@openrin/server/errors";
 import { registerGuestbookServerErrors } from "../i18n/errors.ts";
 import {
   ADMIN_PAGE_SIZE,
-  GUESTBOOK_CACHE_SCOPE,
   type GuestbookStatusFilter,
   type ModerateGuestbookMessageInput,
   ModerateGuestbookMessageSchema,
@@ -61,7 +59,6 @@ export function createGuestbookAdminRoutes(getDb: () => RinD1Database) {
       if (!updated) {
         throw new AppError("NOT_FOUND", 404, "guestbook.messageNotFound");
       }
-      setCacheScope(c, GUESTBOOK_CACHE_SCOPE);
       return c.json({ item: updated });
     },
   );
@@ -74,7 +71,6 @@ export function createGuestbookAdminRoutes(getDb: () => RinD1Database) {
     if (!deleted) {
       throw new AppError("NOT_FOUND", 404, "guestbook.messageNotFound");
     }
-    setCacheScope(c, GUESTBOOK_CACHE_SCOPE);
     return c.json({ ok: true });
   });
 
@@ -93,7 +89,6 @@ export function createGuestbookAdminRoutes(getDb: () => RinD1Database) {
       await ensureGuestbookTables(db);
       const input = c.req.valid<UpdateGuestbookSettingsInput>("json");
       const settings = await updateGuestbookSettings(db, input);
-      setCacheScope(c, GUESTBOOK_CACHE_SCOPE);
       return c.json({ settings });
     },
   );

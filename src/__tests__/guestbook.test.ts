@@ -6,7 +6,6 @@ import type { RinD1Database, RinD1PreparedStatement } from "@openrin/contracts";
 import { Router } from "@openrin/contracts/router";
 import { renderNode } from "@openrin/jsx";
 import type { ServerEnv } from "@openrin/server";
-import { D1_SKIP_BOOKMARK_HEADER, getCacheScope } from "@openrin/server/cache-scope";
 import { AppError } from "@openrin/server/errors";
 import manifest from "../../rin.plugin.json" with { type: "json" };
 import { guestbookAdminPlugin } from "../admin.ts";
@@ -360,7 +359,6 @@ describe("D1 repository, HTTP routes, and MCP tools", () => {
     });
     expect(okApproved.res.status).toBe(201);
     expect(turnstileCalls).toBe(1);
-    expect(okApproved.res.headers.get("X-Rin-Cache-Scope")).toBe(GUESTBOOK_CACHE_SCOPE);
     expect(JSON.stringify(await okApproved.res.json())).not.toContain("carol@example.com");
 
     const cooled = await pubApp.request("/messages", {
@@ -388,8 +386,7 @@ describe("D1 repository, HTTP routes, and MCP tools", () => {
     expect(pendingRes.res.status).toBe(201);
     const pendingJson = (await pendingRes.res.json()) as { status: string };
     expect(pendingJson.status).toBe("pending");
-    expect(getCacheScope(pendingRes.res.headers)).toBe("none");
-    expect(pendingRes.res.headers.get(D1_SKIP_BOOKMARK_HEADER)).toBe("1");
+    expect(pendingRes.res.headers.get("X-Rin-Skip-D1-Bookmark")).toBe("1");
   });
 
   test("admin routes and MCP tools moderate, reply, update settings, and emit cache scope", async () => {
@@ -417,7 +414,6 @@ describe("D1 repository, HTTP routes, and MCP tools", () => {
       body: JSON.stringify({ action: "approve" }),
     });
     expect(patchRes.status).toBe(200);
-    expect(patchRes.headers.get("X-Rin-Cache-Scope")).toBe(GUESTBOOK_CACHE_SCOPE);
 
     const settingsRes = await adminApp.request("/settings", {
       method: "PUT",
@@ -425,7 +421,6 @@ describe("D1 repository, HTTP routes, and MCP tools", () => {
       body: JSON.stringify({ preModeration: true, danmakuEnabled: false, cooldownSeconds: 45 }),
     });
     expect(settingsRes.status).toBe(200);
-    expect(settingsRes.headers.get("X-Rin-Cache-Scope")).toBe(GUESTBOOK_CACHE_SCOPE);
 
     const listTool = GUESTBOOK_MCP_TOOLS.find((t) => t.name === "list_guestbook_messages")!;
     const modTool = GUESTBOOK_MCP_TOOLS.find((t) => t.name === "moderate_guestbook_message")!;
@@ -445,7 +440,6 @@ describe("D1 repository, HTTP routes, and MCP tools", () => {
 
     const delRes = await adminApp.request(`/messages/${created.item.id}`, { method: "DELETE" });
     expect(delRes.status).toBe(200);
-    expect(delRes.headers.get("X-Rin-Cache-Scope")).toBe(GUESTBOOK_CACHE_SCOPE);
   });
 
   test("SSR view escapes HTML, omits raw emails, and mirrorPaths caps at 20 pages", async () => {
