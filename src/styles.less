@@ -397,17 +397,41 @@ html[data-color-mode="dark"] .rin-gb-danmaku-bullet {
   width: 100%;
   box-sizing: border-box;
   padding: 0.5rem 0.7rem;
-  border: 1px solid var(--rin-border);
+  border: 1px solid var(--rin-control-border, #85858e);
   border-radius: var(--rin-radius-sm, 0.5rem);
   background: var(--rin-surface);
   color: var(--rin-text);
   font-family: inherit;
   font-size: 0.875rem;
   line-height: 1.45;
+  transition:
+    border-color var(--rin-motion-fast, 150ms ease),
+    box-shadow var(--rin-motion-fast, 150ms ease);
 
-  &:focus {
+  &:hover:not(:disabled) {
+    border-color: var(--rin-control-border-hover, var(--rin-text-muted));
+  }
+
+  &:focus,
+  &:focus-visible {
     outline: none;
     border-color: var(--rin-accent);
+    box-shadow: 0 0 0 3px var(--rin-focus-ring, color-mix(in srgb, var(--rin-accent) 16%, transparent));
+  }
+
+  &[aria-invalid="true"] {
+    border-color: var(--rin-danger);
+    box-shadow: 0 0 0 3px var(--rin-danger-ring, color-mix(in srgb, var(--rin-danger) 18%, transparent));
+  }
+
+  &:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
+  @media (max-width: 640px), (pointer: coarse) {
+    font-size: 1rem;
+    min-height: 2.75rem;
   }
 }
 

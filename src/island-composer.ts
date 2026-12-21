@@ -49,6 +49,7 @@ export function openGuestbookComposer(opts: {
   const nameInput = makeEl("input", "rin-gb-input");
   nameInput.id = "gb-author-name";
   nameInput.type = "text";
+  nameInput.autocomplete = "name";
   nameInput.maxLength = 40;
   nameInput.required = true;
   nameInput.placeholder = copy.fieldNamePlaceholder;
@@ -61,6 +62,7 @@ export function openGuestbookComposer(opts: {
   const emailInput = makeEl("input", "rin-gb-input");
   emailInput.id = "gb-author-email";
   emailInput.type = "email";
+  emailInput.autocomplete = "email";
   emailInput.maxLength = 160;
   emailInput.placeholder = copy.fieldEmailPlaceholder;
   appendAll(emailGroup, emailLabel, emailInput);
@@ -71,6 +73,7 @@ export function openGuestbookComposer(opts: {
   const urlInput = makeEl("input", "rin-gb-input");
   urlInput.id = "gb-author-url";
   urlInput.type = "url";
+  urlInput.setAttribute("autocomplete", "url");
   urlInput.maxLength = 300;
   urlInput.placeholder = copy.fieldUrlPlaceholder;
   appendAll(urlGroup, urlLabel, urlInput);
