@@ -3,6 +3,7 @@ import { Router } from "@openrin/contracts/router";
 import type { ServerEnv } from "@openrin/server";
 import { setCacheScope, skipD1Bookmark } from "@openrin/server/cache-scope";
 import { AppError, validateJson } from "@openrin/server/errors";
+import { rateLimit } from "@openrin/server/rate-limit";
 import { registerGuestbookServerErrors } from "../i18n/errors.ts";
 import { BoundedCooldownLimiter } from "../lib/cooldown.ts";
 import {
@@ -62,6 +63,7 @@ export function createGuestbookPublicRoutes(
 
   app.post(
     "/messages",
+    rateLimit({ scope: "guestbook:post", limit: 10, windowSec: 60, skipAdmin: true }),
     validateJson(CreateGuestbookMessageSchema, "guestbook.invalidPayload"),
     async (c) => {
       const db = c.get("rawDb") ?? getDb();

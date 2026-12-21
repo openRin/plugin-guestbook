@@ -695,3 +695,18 @@ describe("D1 repository, HTTP routes, and MCP tools", () => {
     }
   });
 });
+
+describe("guestbook security regressions", () => {
+  test("rejects credentialed URLs and wires rateLimit on POST /messages", async () => {
+    const { sanitizeHttpUrl } = await import("../lib/url-and-hash.ts");
+    expect(sanitizeHttpUrl("https://user:pass@example.com")).toBe("");
+    expect(sanitizeHttpUrl("https://example.com/ok")).toBe("https://example.com/ok");
+
+    const { readFileSync } = await import("node:fs");
+    const { resolve } = await import("node:path");
+    const routesSrc = readFileSync(resolve(import.meta.dir, "../server/routes-public.ts"), "utf8");
+    expect(routesSrc).toContain(
+      'rateLimit({ scope: "guestbook:post", limit: 10, windowSec: 60, skipAdmin: true })',
+    );
+  });
+});
