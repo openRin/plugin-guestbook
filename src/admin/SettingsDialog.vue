@@ -1,15 +1,8 @@
 <script setup lang="ts">
 import { useAdminI18n } from "@openrin/admin-runtime";
-import {
-  RinButton,
-  RinCheckbox,
-  RinColumn,
-  RinDialog,
-  RinInput,
-  RinRow,
-} from "@openrin/ui";
+import { RinButton, RinCheckbox, RinColumn, RinDialog, RinInput, RinRow } from "@openrin/ui";
 import { ref, watch } from "vue";
-import { MAX_COOLDOWN_SECONDS, type GuestbookSettings } from "../lib/types.ts";
+import { type GuestbookSettings, MAX_COOLDOWN_SECONDS } from "../lib/types.ts";
 
 const props = defineProps<{
   open: boolean;
@@ -41,9 +34,7 @@ watch(
 function handleSubmit(): void {
   const parsed = Number(cooldownStr.value);
   const cooldownSeconds =
-    Number.isFinite(parsed) && parsed >= 0
-      ? Math.min(MAX_COOLDOWN_SECONDS, Math.floor(parsed))
-      : 0;
+    Number.isFinite(parsed) && parsed >= 0 ? Math.min(MAX_COOLDOWN_SECONDS, Math.floor(parsed)) : 0;
   emit("submit", {
     preModeration: preModeration.value,
     danmakuEnabled: danmakuEnabled.value,

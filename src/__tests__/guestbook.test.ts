@@ -8,16 +8,17 @@ import { renderNode } from "@openrin/jsx";
 import type { ServerEnv } from "@openrin/server";
 import { D1_SKIP_BOOKMARK_HEADER, getCacheScope } from "@openrin/server/cache-scope";
 import { AppError } from "@openrin/server/errors";
+import manifest from "../../rin.plugin.json" with { type: "json" };
 import { guestbookAdminPlugin } from "../admin.ts";
 import { GUESTBOOK_ADMIN_DICTIONARIES } from "../i18n/index.ts";
+import { createDanmakuEngine } from "../island-danmaku.ts";
 import { BoundedCooldownLimiter } from "../lib/cooldown.ts";
 import { buildMirrorPathsForLocales, matchGuestbookPath } from "../lib/paths.ts";
-import { createDanmakuEngine } from "../island-danmaku.ts";
 import {
   GUESTBOOK_CACHE_SCOPE,
   GUESTBOOK_MOOD_IDS,
-  MAX_MIRROR_PAGES,
   type GuestbookPublicMessageDTO,
+  MAX_MIRROR_PAGES,
 } from "../lib/types.ts";
 import {
   buildGravatarUrl,
@@ -26,7 +27,6 @@ import {
   sha256Hex,
 } from "../lib/url-and-hash.ts";
 import { ensureGuestbookTables, GUESTBOOK_MIGRATIONS } from "../migrations.ts";
-import { guestbookServerPlugin } from "../server.ts";
 import { GUESTBOOK_MCP_TOOLS } from "../server/mcp-tools.ts";
 import {
   createMessage,
@@ -39,13 +39,13 @@ import {
 } from "../server/repository.ts";
 import { createGuestbookAdminRoutes } from "../server/routes-admin.ts";
 import { createGuestbookPublicRoutes } from "../server/routes-public.ts";
+import { guestbookServerPlugin } from "../server.ts";
+import { renderGuestbookContent } from "../ssr/guestbook-view.tsx";
 import {
   buildGuestbookMirrorPaths,
   guestbookSsrPlugin,
   type MirrorableSsrPageDefinition,
 } from "../ssr.tsx";
-import { renderGuestbookContent } from "../ssr/guestbook-view.tsx";
-import manifest from "../../rin.plugin.json" with { type: "json" };
 
 const ROOT = join(import.meta.dir, "../..");
 
@@ -105,7 +105,10 @@ function createFakeAdminApp(db: RinD1Database) {
     c.set("user", { id: 1, role: "admin", permissions: ["site:manage"] } as never);
     await next();
   });
-  root.route("/", createGuestbookAdminRoutes(() => db));
+  root.route(
+    "/",
+    createGuestbookAdminRoutes(() => db),
+  );
   return {
     request: (path: string, init: RequestInit = {}) =>
       root.fetch(new Request(`http://localhost${path}`, init)),
@@ -130,7 +133,10 @@ function createFakePublicApp(
     c.set("user", (role ? { id: 1, role } : null) as never);
     await next();
   });
-  root.route("/", createGuestbookPublicRoutes(() => db, opts));
+  root.route(
+    "/",
+    createGuestbookPublicRoutes(() => db, opts),
+  );
   return {
     async request(path: string, init: RequestInit = {}, userRole?: string) {
       const headers = new Headers(init.headers);
@@ -146,10 +152,7 @@ describe("manifest, docs, and static guardrails", () => {
     expect(manifest.manifestVersion).toBe(2);
     expect(manifest.id).toBe("guestbook");
     expect(manifest.islands.guestbook).toBe("./src/island.ts");
-    expect(manifest.serverCapabilities.routes).toEqual([
-      "/v1/admin/guestbook",
-      "/v1/guestbook",
-    ]);
+    expect(manifest.serverCapabilities.routes).toEqual(["/v1/admin/guestbook", "/v1/guestbook"]);
     expect(manifest.serverCapabilities.publicReadRoutes).toEqual(["/v1/guestbook"]);
     expect(manifest.serverCapabilities.services).toEqual(["db", "router", "mcp"]);
     expect(Object.keys(manifest.i18n).sort()).toEqual(["en", "ja", "zh-CN", "zh-TW"]);
@@ -258,7 +261,11 @@ describe("D1 repository, HTTP routes, and MCP tools", () => {
     expect(GUESTBOOK_MIGRATIONS[0]!.name).toBe("0001_init_guestbook");
 
     const defSettings = await getGuestbookSettings(db);
-    expect(defSettings).toEqual({ preModeration: false, danmakuEnabled: true, cooldownSeconds: 30 });
+    expect(defSettings).toEqual({
+      preModeration: false,
+      danmakuEnabled: true,
+      cooldownSeconds: 30,
+    });
     const nextSettings = await updateGuestbookSettings(db, {
       preModeration: true,
       danmakuEnabled: false,
@@ -496,7 +503,11 @@ describe("D1 repository, HTTP routes, and MCP tools", () => {
     expect(guestbookSsrPlugin.id).toBe("guestbook");
     expect(guestbookAdminPlugin.id).toBe("guestbook");
 
-    const paths = await buildGuestbookMirrorPaths({ db, locales: ["zh-CN", "en"], defaultLocale: "zh-CN" });
+    const paths = await buildGuestbookMirrorPaths({
+      db,
+      locales: ["zh-CN", "en"],
+      defaultLocale: "zh-CN",
+    });
     expect(paths).toEqual(["/guestbook", "/en/guestbook"]);
 
     let capturedPage: MirrorableSsrPageDefinition<unknown> | undefined;
@@ -515,7 +526,9 @@ describe("D1 repository, HTTP routes, and MCP tools", () => {
     );
     expect(capturedPage?.pluginId).toBe("guestbook");
     expect(typeof capturedPage?.mirrorPaths).toBe("function");
-    expect(buildMirrorPathsForLocales(MAX_MIRROR_PAGES, ["en"], "en").length).toBe(MAX_MIRROR_PAGES);
+    expect(buildMirrorPathsForLocales(MAX_MIRROR_PAGES, ["en"], "en").length).toBe(
+      MAX_MIRROR_PAGES,
+    );
   });
 
   test("danmaku lane engine enforces <= 12 node cap, lifecycle, and reduced motion", () => {
@@ -599,7 +612,8 @@ describe("D1 repository, HTTP routes, and MCP tools", () => {
       hidden: false,
       createElement: (tag: string) => makeEl(tag),
       addEventListener: (type: string) => docListeners.set(type, (docListeners.get(type) ?? 0) + 1),
-      removeEventListener: (type: string) => docListeners.set(type, Math.max(0, (docListeners.get(type) ?? 0) - 1)),
+      removeEventListener: (type: string) =>
+        docListeners.set(type, Math.max(0, (docListeners.get(type) ?? 0) - 1)),
     };
     g.window = {
       innerWidth: 1280,

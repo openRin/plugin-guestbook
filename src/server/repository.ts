@@ -3,9 +3,6 @@ import {
   ADMIN_PAGE_SIZE,
   DEFAULT_GUESTBOOK_SETTINGS,
   GUESTBOOK_SETTINGS_KEY,
-  MAX_ADMIN_PAGE_SIZE,
-  MAX_PUBLIC_PAGE_SIZE,
-  PUBLIC_PAGE_SIZE,
   type GuestbookAdminListResult,
   type GuestbookAdminMessageDTO,
   type GuestbookModerateAction,
@@ -16,8 +13,11 @@ import {
   type GuestbookStatus,
   type GuestbookStatusCounts,
   type GuestbookStatusFilter,
+  MAX_ADMIN_PAGE_SIZE,
+  MAX_PUBLIC_PAGE_SIZE,
   normalizeGuestbookSettings,
   normalizeMood,
+  PUBLIC_PAGE_SIZE,
 } from "../lib/types.ts";
 import { buildGravatarUrl, sanitizeHttpUrl } from "../lib/url-and-hash.ts";
 
@@ -267,15 +267,17 @@ export async function moderateMessage(
     }
   }
 
-  const res = await db.prepare(sql).bind(...params).all<GuestbookRow>();
+  const res = await db
+    .prepare(sql)
+    .bind(...params)
+    .all<GuestbookRow>();
   const row = res.results?.[0];
   return row ? toAdminDTO(row) : null;
 }
 
 export async function deleteMessage(db: RinD1Database, id: number): Promise<boolean> {
-  const res = (await db
-    .prepare("DELETE FROM guestbook_messages WHERE id = ?")
-    .bind(id)
-    .run()) as { meta?: { changes?: number } };
+  const res = (await db.prepare("DELETE FROM guestbook_messages WHERE id = ?").bind(id).run()) as {
+    meta?: { changes?: number };
+  };
   return Number(res.meta?.changes ?? 0) > 0;
 }

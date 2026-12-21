@@ -1,9 +1,5 @@
 import { appendAll, el } from "./island-card.ts";
-import {
-  DANMAKU_SAMPLE_SIZE,
-  getMoodEmoji,
-  type GuestbookPublicMessageDTO,
-} from "./lib/types.ts";
+import { DANMAKU_SAMPLE_SIZE, type GuestbookPublicMessageDTO, getMoodEmoji } from "./lib/types.ts";
 
 export interface DanmakuEngine {
   setItems(items: GuestbookPublicMessageDTO[]): void;
@@ -171,7 +167,9 @@ export function createDanmakuEngine(stageEl: HTMLElement): DanmakuEngine {
 
     const vw = Math.max(
       320,
-      typeof window !== "undefined" && typeof window.innerWidth === "number" && window.innerWidth > 0
+      typeof window !== "undefined" &&
+        typeof window.innerWidth === "number" &&
+        window.innerWidth > 0
         ? window.innerWidth
         : 1280,
     );
@@ -181,7 +179,10 @@ export function createDanmakuEngine(stageEl: HTMLElement): DanmakuEngine {
         : estimateBulletWidth(item.authorName, truncateBulletText(item.content));
     const totalDist = vw + measured + BULLET_EXIT_MARGIN_PX;
     const clearMs = Math.ceil((durationMs * (measured + BULLET_EXIT_MARGIN_PX)) / totalDist);
-    const cooldownMs = Math.max(clearMs + MIN_LANE_GAP_MS, durationMs - MIN_DURATION_MS + MIN_LANE_GAP_MS);
+    const cooldownMs = Math.max(
+      clearMs + MIN_LANE_GAP_MS,
+      durationMs - MIN_DURATION_MS + MIN_LANE_GAP_MS,
+    );
     laneBusyUntil[laneIdx] = now + cooldownMs;
     lastLane = laneIdx;
 
@@ -205,7 +206,14 @@ export function createDanmakuEngine(stageEl: HTMLElement): DanmakuEngine {
   };
 
   const ensureLoop = (delayMs = SPAWN_INTERVAL_MS) => {
-    if (spawnTimer !== null || destroyed || !enabled || isReducedMotion() || isPageHidden() || items.length === 0) {
+    if (
+      spawnTimer !== null ||
+      destroyed ||
+      !enabled ||
+      isReducedMotion() ||
+      isPageHidden() ||
+      items.length === 0
+    ) {
       return;
     }
     spawnTimer = setTimeout(tick, delayMs);
