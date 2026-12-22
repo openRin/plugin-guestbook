@@ -73,8 +73,9 @@ export async function getGuestbookSettings(db: RinD1Database): Promise<Guestbook
   }
   try {
     return normalizeGuestbookSettings(JSON.parse(row.value_json));
-  } catch {
-    return { ...DEFAULT_GUESTBOOK_SETTINGS };
+  } catch (err) {
+    console.warn("[guestbook] Corrupt settings JSON; failing closed to pre-moderation:", err);
+    return { ...DEFAULT_GUESTBOOK_SETTINGS, preModeration: true };
   }
 }
 
