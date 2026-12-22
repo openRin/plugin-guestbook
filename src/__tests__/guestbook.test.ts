@@ -389,6 +389,24 @@ describe("D1 repository, HTTP routes, and MCP tools", () => {
     expect(pendingRes.res.headers.get("X-Rin-Skip-D1-Bookmark")).toBe("1");
   });
 
+  test("fails closed to preModeration when guestbook settings JSON is corrupt", async () => {
+    const { db, raw } = createSqliteD1();
+    await ensureGuestbookTables(db);
+    raw
+      .prepare(
+        "INSERT INTO guestbook_settings (key, value_json, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json",
+      )
+      .run("config", "{not-valid-json", new Date().toISOString());
+    const origWarn = console.warn;
+    console.warn = () => {};
+    try {
+      const settings = await getGuestbookSettings(db);
+      expect(settings.preModeration).toBe(true);
+    } finally {
+      console.warn = origWarn;
+    }
+  });
+
   test("admin routes and MCP tools moderate, reply, update settings, and emit cache scope", async () => {
     const { db } = createSqliteD1();
     await ensureGuestbookTables(db);
