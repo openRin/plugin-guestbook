@@ -9,6 +9,7 @@ const ERRORS_EN = {
   "guestbook.messageNotFound": "Guestbook message not found",
   "guestbook.cooldownActive": "Please wait a moment before posting another note",
   "guestbook.invalidReply": "Reply text cannot be empty",
+  "guestbook.writeUnavailable": "Guestbook submissions are temporarily unavailable",
 } as const;
 
 export type GuestbookServerErrorKey = keyof typeof ERRORS_EN;
@@ -20,6 +21,7 @@ const ERRORS_ZH_CN = {
   "guestbook.messageNotFound": "未找到该留言",
   "guestbook.cooldownActive": "发送太频繁，请稍后再试",
   "guestbook.invalidReply": "回复内容不能为空",
+  "guestbook.writeUnavailable": "当前数据库写入受限，暂时无法提交留言，请稍后再试",
 } as const;
 
 const ERRORS_ZH_TW = {
@@ -29,6 +31,7 @@ const ERRORS_ZH_TW = {
   "guestbook.messageNotFound": "找不到該留言",
   "guestbook.cooldownActive": "發送過於頻繁，請稍後再試",
   "guestbook.invalidReply": "回覆內容不能為空",
+  "guestbook.writeUnavailable": "目前資料庫寫入受限，暫時無法送出留言，請稍後再試",
 } as const;
 
 const ERRORS_JA = {
@@ -38,6 +41,7 @@ const ERRORS_JA = {
   "guestbook.messageNotFound": "メッセージが見つかりません",
   "guestbook.cooldownActive": "連続投稿はできません。しばらく待ってから再試行してください",
   "guestbook.invalidReply": "返信内容を入力してください",
+  "guestbook.writeUnavailable": "データベースの書き込み制限により、現在メッセージを投稿できません",
 } as const;
 
 type _AssertZhCn = AssertExactFlatKeys<typeof ERRORS_EN, typeof ERRORS_ZH_CN>;

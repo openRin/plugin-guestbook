@@ -6,7 +6,7 @@ import type { RinTheme, ThemeSiteViewModel } from "@openrin/theme-sdk";
 import { getGuestbookCopy, getGuestbookNavLabel } from "./i18n/public.ts";
 import { buildMirrorPathsForLocales, matchGuestbookPath } from "./lib/paths.ts";
 import { GUESTBOOK_PLUGIN_ID, MAX_MIRROR_PAGES, PUBLIC_PAGE_SIZE } from "./lib/types.ts";
-import { ensureGuestbookTables } from "./migrations.ts";
+import { withGuestbookSchema } from "./migrations.ts";
 import { countApprovedMessages, listPublicMessages } from "./server/repository.ts";
 import { type GuestbookPageData, renderGuestbookContent } from "./ssr/guestbook-view.tsx";
 
@@ -22,8 +22,7 @@ export type MirrorableSsrPageDefinition<TData> = SsrPageDefinition<TData> & {
 };
 
 export async function buildGuestbookMirrorPaths(ctx: MirrorPathsContext): Promise<string[]> {
-  await ensureGuestbookTables(ctx.db);
-  const total = await countApprovedMessages(ctx.db);
+  const total = await withGuestbookSchema(ctx.db, () => countApprovedMessages(ctx.db));
   const totalPages = Math.min(
     MAX_MIRROR_PAGES,
     Math.max(1, Math.ceil(total / Math.max(1, PUBLIC_PAGE_SIZE))),
@@ -67,9 +66,10 @@ export const guestbookSsrPlugin = defineSsrPlugin({
       mirrorPaths: buildGuestbookMirrorPaths,
       match: matchGuestbookPath,
       async load({ db, url, preloadedSite }, params) {
-        await ensureGuestbookTables(db);
         const page = resolveRequestedPage(url, params);
-        const feed = await listPublicMessages(db, { page, pageSize: PUBLIC_PAGE_SIZE });
+        const feed = await withGuestbookSchema(db, () =>
+          listPublicMessages(db, { page, pageSize: PUBLIC_PAGE_SIZE }),
+        );
         return {
           data: {
             items: feed.items,
