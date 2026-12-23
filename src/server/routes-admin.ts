@@ -12,7 +12,7 @@ import {
   type UpdateGuestbookSettingsInput,
   UpdateGuestbookSettingsSchema,
 } from "../lib/types.ts";
-import { ensureGuestbookTables } from "../migrations.ts";
+import { ensureGuestbookTables, withGuestbookSchema } from "../migrations.ts";
 import {
   deleteMessage,
   getGuestbookSettings,
@@ -36,13 +36,14 @@ export function createGuestbookAdminRoutes(getDb: () => RinD1Database) {
 
   app.get("/messages", async (c) => {
     const db = c.get("rawDb") ?? getDb();
-    await ensureGuestbookTables(db);
     const page = Number(c.req.query("page") ?? "1") || 1;
     const pageSize = Number(c.req.query("pageSize") ?? String(ADMIN_PAGE_SIZE)) || ADMIN_PAGE_SIZE;
     const rawStatus = c.req.query("status");
     const status: GuestbookStatusFilter =
       rawStatus === "approved" || rawStatus === "pending" ? rawStatus : "all";
-    const result = await listAdminMessages(db, { page, pageSize, status });
+    const result = await withGuestbookSchema(db, () =>
+      listAdminMessages(db, { page, pageSize, status }),
+    );
     return c.json(result);
   });
 
@@ -76,8 +77,7 @@ export function createGuestbookAdminRoutes(getDb: () => RinD1Database) {
 
   app.get("/settings", async (c) => {
     const db = c.get("rawDb") ?? getDb();
-    await ensureGuestbookTables(db);
-    const settings = await getGuestbookSettings(db);
+    const settings = await withGuestbookSchema(db, () => getGuestbookSettings(db));
     return c.json({ settings });
   });
 

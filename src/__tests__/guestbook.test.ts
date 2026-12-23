@@ -25,7 +25,7 @@ import {
   sanitizeHttpUrl,
   sha256Hex,
 } from "../lib/url-and-hash.ts";
-import { ensureGuestbookTables, GUESTBOOK_MIGRATIONS } from "../migrations.ts";
+import { ensureGuestbookTables, GUESTBOOK_MIGRATIONS, withGuestbookSchema } from "../migrations.ts";
 import { GUESTBOOK_MCP_TOOLS } from "../server/mcp-tools.ts";
 import {
   createMessage,
@@ -720,5 +720,277 @@ describe("guestbook security regressions", () => {
     expect(routesSrc).toContain(
       'rateLimit({ scope: "guestbook:post", limit: 10, windowSec: 60, skipAdmin: true })',
     );
+  });
+});
+
+function createSpyD1(
+  inner: RinD1Database,
+  opts?: { writeError?: Error },
+): { db: RinD1Database; ddlSqls: string[] } {
+  const ddlSqls: string[] = [];
+  const wrapStmt = (stmt: RinD1PreparedStatement, isDdl: boolean, isWrite: boolean) => {
+    const wrapped = {
+      _inner: stmt,
+      bind(...args: unknown[]) {
+        return wrapStmt(stmt.bind(...args), isDdl, isWrite);
+      },
+      async first<T = Record<string, unknown>>() {
+        if (isDdl) ddlSqls.push("first");
+        if (isWrite && opts?.writeError) throw opts.writeError;
+        return stmt.first<T>();
+      },
+      async all<T = Record<string, unknown>>() {
+        if (isDdl) ddlSqls.push("all");
+        if (isWrite && opts?.writeError) throw opts.writeError;
+        return stmt.all<T>();
+      },
+      async run() {
+        if (isDdl) ddlSqls.push("run");
+        if (isWrite && opts?.writeError) throw opts.writeError;
+        return stmt.run();
+      },
+    };
+    return wrapped as unknown as RinD1PreparedStatement;
+  };
+  const db = {
+    prepare(sql: string) {
+      const isDdl = /^\s*(CREATE|ALTER|DROP)\b/i.test(sql);
+      const isWrite = /^\s*(CREATE|ALTER|DROP|INSERT|UPDATE|DELETE|REPLACE)\b/i.test(sql);
+      if (isDdl) ddlSqls.push(sql);
+      return wrapStmt(inner.prepare(sql), false, isWrite);
+    },
+    async batch(statements: RinD1PreparedStatement[]) {
+      const rawStmts = statements.map((s) => {
+        const maybeWrapped = s as unknown as { _inner?: RinD1PreparedStatement };
+        return maybeWrapped._inner ?? s;
+      });
+      return inner.batch(rawStmts);
+    },
+  } as unknown as RinD1Database;
+  return { db, ddlSqls };
+}
+
+describe("D1 read-path lazy schema & write-quota resilience", () => {
+  test("read paths execute zero DDL statements when tables already exist", async () => {
+    const { db } = createSqliteD1();
+    await ensureGuestbookTables(db);
+    await createMessage(db, {
+      authorName: "Alice",
+      authorEmail: "",
+      authorUrl: "",
+      mood: "sparkle",
+      content: "Existing message",
+      status: "approved",
+      ipHash: "h1",
+    });
+
+    const writeError = new Error("D1_ERROR: daily row write limit exceeded");
+    const spy = createSpyD1(db, { writeError });
+
+    const pubApp = createFakePublicApp(spy.db);
+    const pubRes = await pubApp.request("/messages");
+    expect(pubRes.res.status).toBe(200);
+    expect(((await pubRes.res.json()) as { total: number }).total).toBe(1);
+
+    const adminApp = createFakeAdminApp(spy.db);
+    const adminListRes = await adminApp.request("/messages");
+    expect(adminListRes.status).toBe(200);
+    expect(((await adminListRes.json()) as { total: number }).total).toBe(1);
+
+    const adminSettingsRes = await adminApp.request("/settings");
+    expect(adminSettingsRes.status).toBe(200);
+
+    const mirrorPaths = await buildGuestbookMirrorPaths({
+      db: spy.db,
+      locales: ["zh-CN", "en"],
+      defaultLocale: "zh-CN",
+    });
+    expect(mirrorPaths).toEqual(["/guestbook", "/en/guestbook"]);
+
+    let capturedPage: MirrorableSsrPageDefinition<unknown> | undefined;
+    guestbookSsrPlugin.apply(
+      {
+        require: () => ({
+          addNavItem: () => () => {},
+          addPage: (def: MirrorableSsrPageDefinition<unknown>) => {
+            capturedPage = def;
+            return () => {};
+          },
+        }),
+        onDispose: () => {},
+      } as never,
+      {} as never,
+    );
+    const loaded = await capturedPage!.load!(
+      {
+        db: spy.db,
+        url: new URL("http://localhost/guestbook"),
+        preloadedSite: { locale: "en" },
+      } as never,
+      {},
+    );
+    expect((loaded as { data: { total: number } }).data.total).toBe(1);
+
+    const listTool = GUESTBOOK_MCP_TOOLS.find((t) => t.name === "list_guestbook_messages")!;
+    const mcpRes = await listTool.execute({}, { rawDb: spy.db, db: spy.db } as never);
+    expect((mcpRes.data as { total: number }).total).toBe(1);
+
+    expect(spy.ddlSqls).toHaveLength(0);
+  });
+
+  test("withGuestbookSchema lazy-initializes missing tables on read paths and does not mask non-schema errors", async () => {
+    const cases: Array<() => Promise<unknown>> = [
+      async () => {
+        const { db } = createSqliteD1();
+        const spy = createSpyD1(db);
+        const res = await createFakePublicApp(spy.db).request("/messages");
+        expect(res.res.status).toBe(200);
+        expect(spy.ddlSqls.length).toBeGreaterThan(0);
+
+        const freshSpy = createSpyD1(db);
+        const res2 = await createFakePublicApp(freshSpy.db).request("/messages");
+        expect(res2.res.status).toBe(200);
+        expect(freshSpy.ddlSqls).toHaveLength(0);
+      },
+      async () => {
+        const { db } = createSqliteD1();
+        const spy = createSpyD1(db);
+        const res = await createFakeAdminApp(spy.db).request("/messages");
+        expect(res.status).toBe(200);
+        expect(spy.ddlSqls.length).toBeGreaterThan(0);
+      },
+      async () => {
+        const { db } = createSqliteD1();
+        const spy = createSpyD1(db);
+        const res = await createFakeAdminApp(spy.db).request("/settings");
+        expect(res.status).toBe(200);
+        expect(spy.ddlSqls.length).toBeGreaterThan(0);
+      },
+      async () => {
+        const { db } = createSqliteD1();
+        const spy = createSpyD1(db);
+        const paths = await buildGuestbookMirrorPaths({
+          db: spy.db,
+          locales: ["en"],
+          defaultLocale: "en",
+        });
+        expect(paths).toEqual(["/guestbook"]);
+        expect(spy.ddlSqls.length).toBeGreaterThan(0);
+      },
+      async () => {
+        const { db } = createSqliteD1();
+        const spy = createSpyD1(db);
+        let capturedPage: MirrorableSsrPageDefinition<unknown> | undefined;
+        guestbookSsrPlugin.apply(
+          {
+            require: () => ({
+              addNavItem: () => () => {},
+              addPage: (def: MirrorableSsrPageDefinition<unknown>) => {
+                capturedPage = def;
+                return () => {};
+              },
+            }),
+            onDispose: () => {},
+          } as never,
+          {} as never,
+        );
+        const loaded = await capturedPage!.load!(
+          {
+            db: spy.db,
+            url: new URL("http://localhost/guestbook"),
+            preloadedSite: { locale: "en" },
+          } as never,
+          {},
+        );
+        expect((loaded as { data: { total: number } }).data.total).toBe(0);
+        expect(spy.ddlSqls.length).toBeGreaterThan(0);
+      },
+      async () => {
+        const { db } = createSqliteD1();
+        const spy = createSpyD1(db);
+        const listTool = GUESTBOOK_MCP_TOOLS.find((t) => t.name === "list_guestbook_messages")!;
+        const res = await listTool.execute({}, { rawDb: spy.db, db: spy.db } as never);
+        expect((res.data as { total: number }).total).toBe(0);
+        expect(spy.ddlSqls.length).toBeGreaterThan(0);
+      },
+    ];
+    for (const run of cases) {
+      await run();
+    }
+
+    const { db } = createSqliteD1();
+    const spy = createSpyD1(db);
+    await expect(
+      withGuestbookSchema(spy.db, async () => {
+        throw new Error("D1_ERROR: exceeded quota");
+      }),
+    ).rejects.toThrow("exceeded quota");
+    expect(spy.ddlSqls).toHaveLength(0);
+  });
+
+  test("POST /messages degrades to 503 with X-Rin-Degraded on D1 write-quota or read-only errors", async () => {
+    for (const message of [
+      "D1_ERROR: daily row write limit exceeded",
+      "attempt to write a readonly database",
+      "SQLITE_READONLY: database is read-only",
+    ]) {
+      const { db } = createSqliteD1();
+      await ensureGuestbookTables(db);
+      const spy = createSpyD1(db, { writeError: new Error(message) });
+      const limiter = new BoundedCooldownLimiter();
+      const pubApp = createFakePublicApp(spy.db, { cooldownLimiter: limiter });
+
+      const warnings: unknown[][] = [];
+      const origWarn = console.warn;
+      console.warn = (...args: unknown[]) => {
+        warnings.push(args);
+      };
+      try {
+        const postRes = await pubApp.request("/messages", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "CF-Connecting-IP": "9.9.9.9",
+          },
+          body: JSON.stringify({
+            authorName: "Grace",
+            content: "Hello during quota limit",
+          }),
+        });
+        expect(postRes.res.status).toBe(503);
+        expect(postRes.res.headers.get("X-Rin-Degraded")).toBe("d1-write-quota");
+        expect(postRes.res.headers.get("Cache-Control")).toBe("no-store");
+        expect(postRes.res.headers.get("X-Rin-Skip-D1-Bookmark")).toBe("1");
+        const body = (await postRes.res.json()) as {
+          error: string;
+          code: string;
+          degraded: boolean;
+        };
+        expect(body.error).toBe("SERVICE_UNAVAILABLE");
+        expect(body.code).toBe("guestbook.writeUnavailable");
+        expect(body.degraded).toBe(true);
+        expect(warnings.length).toBe(1);
+        expect(spy.ddlSqls).toHaveLength(0);
+        expect(limiter.size).toBe(0);
+      } finally {
+        console.warn = origWarn;
+      }
+    }
+
+    // Unexpected non-quota error must still propagate as 500
+    const { db } = createSqliteD1();
+    await ensureGuestbookTables(db);
+    const unexpectedSpy = createSpyD1(db, { writeError: new Error("SQLITE_CORRUPT: disk error") });
+    const pubApp = createFakePublicApp(unexpectedSpy.db);
+    const errRes = await pubApp.request("/messages", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        authorName: "Grace",
+        content: "Unexpected DB error",
+      }),
+    });
+    expect(errRes.res.status).toBe(500);
+    expect(errRes.res.headers.get("X-Rin-Degraded")).toBeNull();
   });
 });

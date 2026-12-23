@@ -60,4 +60,19 @@ export async function ensureGuestbookTables(db: RinD1Database): Promise<void> {
   return task;
 }
 
+export function isMissingGuestbookSchemaError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? "");
+  return /no such (?:table|column)/i.test(msg);
+}
+
+export async function withGuestbookSchema<T>(db: RinD1Database, fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    if (!isMissingGuestbookSchemaError(err)) throw err;
+    await ensureGuestbookTables(db);
+    return fn();
+  }
+}
+
 export default GUESTBOOK_MIGRATIONS;
