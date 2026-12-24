@@ -65,7 +65,10 @@ export function openGuestbookComposer(opts: {
   emailInput.autocomplete = "email";
   emailInput.maxLength = 160;
   emailInput.placeholder = copy.fieldEmailPlaceholder;
-  appendAll(emailGroup, emailLabel, emailInput);
+  emailInput.setAttribute("aria-describedby", "gb-author-email-hint");
+  const emailHint = makeEl("span", "rin-gb-field-hint", copy.fieldEmailHint);
+  emailHint.id = "gb-author-email-hint";
+  appendAll(emailGroup, emailLabel, emailInput, emailHint);
 
   const urlGroup = makeEl("div", "rin-gb-field");
   const urlLabel = makeEl("label", "rin-gb-label", copy.fieldUrl);
