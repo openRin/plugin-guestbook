@@ -514,6 +514,8 @@ describe("D1 repository, HTTP routes, and MCP tools", () => {
       }),
     });
     expect(cooled.res.status).toBe(429);
+    expect(turnstileCalls).toBe(1);
+    expect(cooled.res.headers.get("X-Rin-Skip-D1-Bookmark")).toBe("1");
     expect(Number(cooled.res.headers.get("Retry-After"))).toBeGreaterThan(0);
 
     await updateGuestbookSettings(db, { preModeration: true, cooldownSeconds: 0 });
