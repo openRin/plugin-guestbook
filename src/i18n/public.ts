@@ -20,6 +20,7 @@ export interface GuestbookPublicCopy {
   fieldName: string;
   fieldNamePlaceholder: string;
   fieldEmail: string;
+  fieldEmailHint: string;
   fieldEmailPlaceholder: string;
   fieldUrl: string;
   fieldUrlPlaceholder: string;
@@ -54,7 +55,8 @@ const COPY_EN: GuestbookPublicCopy = {
   modalTitle: "Write a Note",
   fieldName: "Name",
   fieldNamePlaceholder: "Your nickname",
-  fieldEmail: "Email (optional, for Gravatar only)",
+  fieldEmail: "Email (optional)",
+  fieldEmailHint: "For Gravatar avatar only",
   fieldEmailPlaceholder: "you@example.com",
   fieldUrl: "Website (optional)",
   fieldUrlPlaceholder: "https://example.com",
@@ -89,7 +91,8 @@ const COPY_ZH_CN: GuestbookPublicCopy = {
   modalTitle: "写一张留言",
   fieldName: "昵称",
   fieldNamePlaceholder: "你的称呼",
-  fieldEmail: "邮箱（可选，仅用于生成 Gravatar 头像）",
+  fieldEmail: "邮箱（可选）",
+  fieldEmailHint: "仅用于生成 Gravatar 头像",
   fieldEmailPlaceholder: "you@example.com",
   fieldUrl: "网站（可选）",
   fieldUrlPlaceholder: "https://example.com",
@@ -124,7 +127,8 @@ const COPY_ZH_TW: GuestbookPublicCopy = {
   modalTitle: "寫一張留言",
   fieldName: "暱稱",
   fieldNamePlaceholder: "你的稱呼",
-  fieldEmail: "信箱（可選，僅用於產生 Gravatar 頭像）",
+  fieldEmail: "信箱（可選）",
+  fieldEmailHint: "僅用於產生 Gravatar 頭像",
   fieldEmailPlaceholder: "you@example.com",
   fieldUrl: "網站（可選）",
   fieldUrlPlaceholder: "https://example.com",
@@ -159,7 +163,8 @@ const COPY_JA: GuestbookPublicCopy = {
   modalTitle: "メッセージを書く",
   fieldName: "名前",
   fieldNamePlaceholder: "ニックネーム",
-  fieldEmail: "メール（任意・Gravatar 用）",
+  fieldEmail: "メール（任意）",
+  fieldEmailHint: "Gravatar アバター用",
   fieldEmailPlaceholder: "you@example.com",
   fieldUrl: "サイト（任意）",
   fieldUrlPlaceholder: "https://example.com",

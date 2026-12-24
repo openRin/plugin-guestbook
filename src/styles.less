@@ -378,6 +378,30 @@ html[data-color-mode="dark"] .rin-gb-danmaku-bullet {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.75rem;
+  align-items: start;
+}
+
+@media (min-width: 561px) {
+  @supports (grid-template-rows: subgrid) {
+    .rin-gb-field-row {
+      grid-template-rows: auto auto auto;
+      row-gap: 0.35rem;
+      column-gap: 0.75rem;
+      align-items: stretch;
+
+      > .rin-gb-field {
+        display: grid;
+        grid-row: 1 / -1;
+        grid-template-rows: subgrid;
+        gap: 0.35rem;
+        align-content: start;
+
+        > .rin-gb-label {
+          align-self: end;
+        }
+      }
+    }
+  }
 }
 
 @media (max-width: 560px) {
@@ -390,6 +414,12 @@ html[data-color-mode="dark"] .rin-gb-danmaku-bullet {
   font-size: 0.8125rem;
   font-weight: 500;
   color: var(--rin-text);
+}
+
+.rin-gb-field-hint {
+  font-size: 0.75rem;
+  line-height: 1.4;
+  color: var(--rin-text-muted);
 }
 
 .rin-gb-input,

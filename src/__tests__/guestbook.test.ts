@@ -10,6 +10,8 @@ import { AppError } from "@openrin/server/errors";
 import manifest from "../../rin.plugin.json" with { type: "json" };
 import { guestbookAdminPlugin } from "../admin.ts";
 import { GUESTBOOK_ADMIN_DICTIONARIES } from "../i18n/index.ts";
+import { getGuestbookCopy } from "../i18n/public.ts";
+import { openGuestbookComposer } from "../island-composer.ts";
 import { createDanmakuEngine } from "../island-danmaku.ts";
 import { BoundedCooldownLimiter } from "../lib/cooldown.ts";
 import { buildMirrorPathsForLocales, matchGuestbookPath } from "../lib/paths.ts";
@@ -187,6 +189,8 @@ describe("manifest, docs, and static guardrails", () => {
     expect(less).toContain(".rin-gb-danmaku-stage");
     expect(less).toContain(".rin-gb-danmaku-bullet");
     expect(less).toContain("@keyframes rin-gb-fly");
+    expect(less).toContain("grid-template-rows: subgrid");
+    expect(less).toContain(".rin-gb-field-hint");
 
     const vue = readFileSync(join(ROOT, "src/admin/GuestbookPage.vue"), "utf8");
     const row = readFileSync(join(ROOT, "src/admin/GuestbookRow.vue"), "utf8");
@@ -201,6 +205,145 @@ describe("manifest, docs, and static guardrails", () => {
     const enKeys = Object.keys(GUESTBOOK_ADMIN_DICTIONARIES.en.guestbook).sort();
     for (const loc of ["zh-CN", "zh-TW", "ja"] as const) {
       expect(Object.keys(GUESTBOOK_ADMIN_DICTIONARIES[loc].guestbook).sort()).toEqual(enKeys);
+    }
+  });
+
+  test("4-locale public copy keeps fieldEmail concise and moves Gravatar note to fieldEmailHint", () => {
+    const enKeys = Object.keys(getGuestbookCopy("en")).sort();
+    for (const loc of ["en", "zh-CN", "zh-TW", "ja"] as const) {
+      const copy = getGuestbookCopy(loc);
+      expect(Object.keys(copy).sort()).toEqual(enKeys);
+      expect(copy.fieldEmail).not.toContain("Gravatar");
+      expect(copy.fieldEmailHint).toContain("Gravatar");
+    }
+    expect(getGuestbookCopy("zh-CN").fieldEmail).toBe("邮箱（可选）");
+    expect(getGuestbookCopy("zh-CN").fieldUrl).toBe("网站（可选）");
+  });
+});
+
+describe("composer field alignment", () => {
+  test("openGuestbookComposer keeps email/url labels concise and links email hint via aria-describedby", () => {
+    class FakeNode {}
+    interface FakeEl extends FakeNode {
+      tag: string;
+      className: string;
+      textContent: string;
+      id: string;
+      htmlFor: string;
+      type: string;
+      autocomplete: string;
+      maxLength: number;
+      required: boolean;
+      rows: number;
+      placeholder: string;
+      noValidate: boolean;
+      disabled: boolean;
+      dataset: Record<string, string>;
+      style: Record<string, string>;
+      attrs: Record<string, string>;
+      children: FakeEl[];
+      setAttribute: (k: string, v: string) => void;
+      getAttribute: (k: string) => string | undefined;
+      appendChild: (c: FakeEl) => FakeEl;
+      append: (...nodes: FakeEl[]) => void;
+      addEventListener: () => void;
+      remove: () => void;
+      focus: () => void;
+    }
+
+    const makeNode = (tag: string): FakeEl => {
+      const node = Object.assign(new FakeNode(), {
+        tag: tag.toLowerCase(),
+        className: "",
+        textContent: "",
+        id: "",
+        htmlFor: "",
+        type: "",
+        autocomplete: "",
+        maxLength: 0,
+        required: false,
+        rows: 0,
+        placeholder: "",
+        noValidate: false,
+        disabled: false,
+        dataset: {},
+        style: {},
+        attrs: {},
+        children: [] as FakeEl[],
+        setAttribute(k: string, v: string) {
+          node.attrs[k] = v;
+        },
+        getAttribute(k: string) {
+          return node.attrs[k];
+        },
+        appendChild(c: FakeEl) {
+          node.children.push(c);
+          return c;
+        },
+        append(...nodes: FakeEl[]) {
+          for (const n of nodes) node.children.push(n);
+        },
+        addEventListener: () => {},
+        remove: () => {},
+        focus: () => {},
+      }) as FakeEl;
+      return node;
+    };
+
+    const g = globalThis as unknown as { window?: unknown; document?: unknown; Node?: unknown };
+    const prevWindow = g.window;
+    const prevDocument = g.document;
+    const prevNode = g.Node;
+    const body = makeNode("body");
+    g.Node = FakeNode;
+    g.document = {
+      body,
+      createElement: (tag: string) => makeNode(tag),
+      createElementNS: (_ns: string, tag: string) => makeNode(tag),
+      createTextNode: (text: string) => {
+        const t = makeNode("#text");
+        t.textContent = text;
+        return t;
+      },
+    };
+    g.window = {
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    };
+
+    try {
+      const copy = getGuestbookCopy("zh-CN");
+      openGuestbookComposer({
+        copy,
+        turnstileSiteKey: "",
+        onApproved: () => {},
+      });
+
+      const dialogContent = body.children.find((n) => n.className === "rin-dialog-content");
+      expect(dialogContent).toBeDefined();
+      const dialogBody = dialogContent?.children.find((n) => n.className === "rin-dialog-body");
+      const form = dialogBody?.children[0];
+      expect(form?.className).toBe("rin-gb-form");
+
+      const row = form?.children.find((n) => n.className === "rin-gb-field-row");
+      expect(row?.children).toHaveLength(2);
+      const [emailGroup, urlGroup] = row!.children;
+
+      expect(emailGroup!.children.map((c) => c.tag)).toEqual(["label", "input", "span"]);
+      expect(emailGroup!.children[0]!.textContent).toBe("邮箱（可选）");
+      expect(emailGroup!.children[1]!.getAttribute("aria-describedby")).toBe(
+        "gb-author-email-hint",
+      );
+      expect(emailGroup!.children[2]!.className).toBe("rin-gb-field-hint");
+      expect(emailGroup!.children[2]!.id).toBe("gb-author-email-hint");
+      expect(emailGroup!.children[2]!.textContent).toBe("仅用于生成 Gravatar 头像");
+
+      expect(urlGroup!.children.map((c) => c.tag)).toEqual(["label", "input"]);
+      expect(urlGroup!.children[0]!.textContent).toBe("网站（可选）");
+    } finally {
+      g.window = prevWindow;
+      g.document = prevDocument;
+      g.Node = prevNode;
     }
   });
 });
