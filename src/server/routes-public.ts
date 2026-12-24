@@ -1,6 +1,7 @@
 import type { RinD1Database } from "@openrin/contracts";
 import { Router } from "@openrin/contracts/router";
 import type { ServerEnv } from "@openrin/server";
+import { skipD1Bookmark } from "@openrin/server/d1-session";
 import { AppError, validateJson } from "@openrin/server/errors";
 import { rateLimit } from "@openrin/server/rate-limit";
 import { registerGuestbookServerErrors } from "../i18n/errors.ts";
@@ -89,22 +90,11 @@ export function createGuestbookPublicRoutes(
       try {
         const settings = await withGuestbookSchema(db, () => getGuestbookSettings(db));
 
-        const turnstile = options?.getTurnstile?.();
-        if (turnstile) {
-          const drizzleDb = c.get("db") ?? db;
-          await turnstile.verify(
-            drizzleDb,
-            input.turnstileToken,
-            ip === "anon" ? undefined : ip,
-            isAdmin,
-          );
-        }
-
         if (!isAdmin && settings.cooldownSeconds > 0) {
           const check = limiter.check(ipHash, settings.cooldownSeconds);
           if (!check.allowed) {
             c.header("Retry-After", String(check.retryAfterSeconds));
-            c.header("X-Rin-Skip-D1-Bookmark", "1");
+            skipD1Bookmark(c);
             return c.json(
               {
                 error: "TOO_MANY_REQUESTS",
@@ -114,6 +104,17 @@ export function createGuestbookPublicRoutes(
               429,
             );
           }
+        }
+
+        const turnstile = options?.getTurnstile?.();
+        if (turnstile) {
+          const drizzleDb = c.get("db") ?? db;
+          await turnstile.verify(
+            drizzleDb,
+            input.turnstileToken,
+            ip === "anon" ? undefined : ip,
+            isAdmin,
+          );
         }
 
         const status = settings.preModeration && !isAdmin ? "pending" : "approved";
@@ -134,7 +135,7 @@ export function createGuestbookPublicRoutes(
         }
 
         if (created.status !== "approved") {
-          c.header("X-Rin-Skip-D1-Bookmark", "1");
+          skipD1Bookmark(c);
         }
 
         c.header("Cache-Control", "no-store");
@@ -152,7 +153,7 @@ export function createGuestbookPublicRoutes(
         console.warn("[guestbook] D1 write unavailable; rejecting POST /messages with 503:", err);
         c.header("Cache-Control", "no-store");
         c.header("X-Rin-Degraded", "d1-write-quota");
-        c.header("X-Rin-Skip-D1-Bookmark", "1");
+        skipD1Bookmark(c);
         return c.json(
           {
             error: "SERVICE_UNAVAILABLE",
