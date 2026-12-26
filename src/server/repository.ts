@@ -63,28 +63,44 @@ async function toAdminDTO(row: GuestbookRow): Promise<GuestbookAdminMessageDTO> 
   };
 }
 
-export async function getGuestbookSettings(db: RinD1Database): Promise<GuestbookSettings> {
+async function readGuestbookSettingsState(
+  db: RinD1Database,
+): Promise<{ settings: GuestbookSettings; isCorrupt: boolean }> {
   const row = await db
     .prepare("SELECT value_json FROM guestbook_settings WHERE key = ? LIMIT 1")
     .bind(GUESTBOOK_SETTINGS_KEY)
     .first<{ value_json?: string }>();
   if (!row?.value_json) {
-    return { ...DEFAULT_GUESTBOOK_SETTINGS };
+    return { settings: { ...DEFAULT_GUESTBOOK_SETTINGS }, isCorrupt: false };
   }
   try {
-    return normalizeGuestbookSettings(JSON.parse(row.value_json));
+    return { settings: normalizeGuestbookSettings(JSON.parse(row.value_json)), isCorrupt: false };
   } catch (err) {
     console.warn("[guestbook] Corrupt settings JSON; failing closed to pre-moderation:", err);
-    return { ...DEFAULT_GUESTBOOK_SETTINGS, preModeration: true };
+    return { settings: { ...DEFAULT_GUESTBOOK_SETTINGS, preModeration: true }, isCorrupt: true };
   }
+}
+
+export async function getGuestbookSettings(db: RinD1Database): Promise<GuestbookSettings> {
+  const state = await readGuestbookSettingsState(db);
+  return state.settings;
 }
 
 export async function updateGuestbookSettings(
   db: RinD1Database,
   patch: Partial<GuestbookSettings>,
 ): Promise<GuestbookSettings> {
-  const current = await getGuestbookSettings(db);
+  const state = await readGuestbookSettingsState(db);
+  const current = state.settings;
   const next = normalizeGuestbookSettings({ ...current, ...patch });
+  if (
+    !state.isCorrupt &&
+    next.preModeration === current.preModeration &&
+    next.danmakuEnabled === current.danmakuEnabled &&
+    next.cooldownSeconds === current.cooldownSeconds
+  ) {
+    return next;
+  }
   const now = new Date().toISOString();
   await db
     .prepare(

@@ -152,6 +152,7 @@ describe("manifest, docs, and static guardrails", () => {
   test("manifest v2 declares routes, island, and services accurately", () => {
     expect(manifest.manifestVersion).toBe(2);
     expect(manifest.id).toBe("guestbook");
+    expect(manifest.affectsPublicSite).toBe(true);
     expect(manifest.islands.guestbook).toBe("./src/island.ts");
     expect(manifest.serverCapabilities.routes).toEqual(["/v1/admin/guestbook", "/v1/guestbook"]);
     expect(manifest.serverCapabilities.publicReadRoutes).toEqual(["/v1/guestbook"]);
@@ -191,10 +192,22 @@ describe("manifest, docs, and static guardrails", () => {
     expect(less).toContain("@keyframes rin-gb-fly");
     expect(less).toContain("grid-template-rows: subgrid");
     expect(less).toContain(".rin-gb-field-hint");
+    expect(less).toMatch(/\.rin-gb-toggle-btn,\s*\.rin-gb-write-btn[\s\S]*?:focus-visible/);
+    expect(less).toMatch(/\.rin-gb-author-link[\s\S]*?:focus-visible/);
+    expect(less).toMatch(/\.rin-gb-page-link[\s\S]*?:focus-visible/);
+    expect(less).toMatch(/\.rin-gb-mood-btn[\s\S]*?:focus-visible/);
+    expect(less).toMatch(/\.rin-gb-btn-secondary,\s*\.rin-gb-btn-primary[\s\S]*?:focus-visible/);
+    expect(less).toMatch(
+      /@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.rin-gb-toggle-btn,[\s\S]*?\.rin-gb-write-btn,[\s\S]*?\.rin-gb-card,[\s\S]*?\[data-gb-loading="true"\] \[data-gb-list\][\s\S]*?transition:\s*none/,
+    );
 
     const vue = readFileSync(join(ROOT, "src/admin/GuestbookPage.vue"), "utf8");
     const row = readFileSync(join(ROOT, "src/admin/GuestbookRow.vue"), "utf8");
     expect(vue).toContain('layout="list-card"');
+    expect(row).toMatch(/\.gb-admin-link[\s\S]*?:focus-visible/);
+    expect(row).toMatch(
+      /@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.gb-admin-row[\s\S]*?transition:\s*none/,
+    );
     for (const src of [vue, row]) {
       expect(src).not.toMatch(/border-left|border-inline-start/i);
       expect(src).not.toMatch(/tone=["']info["']/);
@@ -203,6 +216,7 @@ describe("manifest, docs, and static guardrails", () => {
 
   test("4-locale admin dictionaries share exact top-level and nested keys", () => {
     const enKeys = Object.keys(GUESTBOOK_ADMIN_DICTIONARIES.en.guestbook).sort();
+    expect(enKeys).not.toContain("statusApproved");
     for (const loc of ["zh-CN", "zh-TW", "ja"] as const) {
       expect(Object.keys(GUESTBOOK_ADMIN_DICTIONARIES[loc].guestbook).sort()).toEqual(enKeys);
     }
@@ -871,8 +885,9 @@ describe("guestbook security regressions", () => {
 function createSpyD1(
   inner: RinD1Database,
   opts?: { writeError?: Error },
-): { db: RinD1Database; ddlSqls: string[] } {
+): { db: RinD1Database; ddlSqls: string[]; writeSqls: string[] } {
   const ddlSqls: string[] = [];
+  const writeSqls: string[] = [];
   const wrapStmt = (stmt: RinD1PreparedStatement, isDdl: boolean, isWrite: boolean) => {
     const wrapped = {
       _inner: stmt,
@@ -899,12 +914,14 @@ function createSpyD1(
   };
   const db = {
     prepare(sql: string) {
-      const isDdl = /^\s*(CREATE|ALTER|DROP)\b/i.test(sql);
-      const isWrite = /^\s*(CREATE|ALTER|DROP|INSERT|UPDATE|DELETE|REPLACE)\b/i.test(sql);
+      const isDdl = /^\s*(CREATE|ALTER|DROP|PRAGMA)\b/i.test(sql);
+      const isWrite = /^\s*(CREATE|ALTER|DROP|PRAGMA|INSERT|UPDATE|DELETE|REPLACE)\b/i.test(sql);
       if (isDdl) ddlSqls.push(sql);
+      if (isWrite) writeSqls.push(sql);
       return wrapStmt(inner.prepare(sql), false, isWrite);
     },
     async batch(statements: RinD1PreparedStatement[]) {
+      if (opts?.writeError) throw opts.writeError;
       const rawStmts = statements.map((s) => {
         const maybeWrapped = s as unknown as { _inner?: RinD1PreparedStatement };
         return maybeWrapped._inner ?? s;
@@ -912,7 +929,7 @@ function createSpyD1(
       return inner.batch(rawStmts);
     },
   } as unknown as RinD1Database;
-  return { db, ddlSqls };
+  return { db, ddlSqls, writeSqls };
 }
 
 describe("D1 read-path lazy schema & write-quota resilience", () => {
@@ -983,48 +1000,67 @@ describe("D1 read-path lazy schema & write-quota resilience", () => {
     expect(spy.ddlSqls).toHaveLength(0);
   });
 
-  test("withGuestbookSchema lazy-initializes missing tables on read paths and does not mask non-schema errors", async () => {
+  test("cold read-only D1 returns empty/default DTOs with zero DDL/PRAGMA across GET/SSR/mirror paths", async () => {
+    const writeError = new Error("D1_ERROR: daily row write limit exceeded");
     const cases: Array<() => Promise<unknown>> = [
       async () => {
         const { db } = createSqliteD1();
-        const spy = createSpyD1(db);
-        const res = await createFakePublicApp(spy.db).request("/messages");
+        const spy = createSpyD1(db, { writeError });
+        const res = await createFakePublicApp(spy.db).request("/messages?page=3&pageSize=12");
         expect(res.res.status).toBe(200);
-        expect(spy.ddlSqls.length).toBeGreaterThan(0);
-
-        const freshSpy = createSpyD1(db);
-        const res2 = await createFakePublicApp(freshSpy.db).request("/messages");
-        expect(res2.res.status).toBe(200);
-        expect(freshSpy.ddlSqls).toHaveLength(0);
+        expect(await res.res.json()).toEqual({
+          items: [],
+          total: 0,
+          page: 1,
+          pageSize: 12,
+          danmakuEnabled: true,
+        });
+        expect(spy.ddlSqls).toHaveLength(0);
+        expect(spy.writeSqls).toHaveLength(0);
       },
       async () => {
         const { db } = createSqliteD1();
-        const spy = createSpyD1(db);
-        const res = await createFakeAdminApp(spy.db).request("/messages");
+        const spy = createSpyD1(db, { writeError });
+        const res = await createFakeAdminApp(spy.db).request(
+          "/messages?page=2&pageSize=15&status=pending",
+        );
         expect(res.status).toBe(200);
-        expect(spy.ddlSqls.length).toBeGreaterThan(0);
+        expect(await res.json()).toEqual({
+          items: [],
+          total: 0,
+          page: 1,
+          pageSize: 15,
+          counts: { all: 0, approved: 0, pending: 0 },
+        });
+        expect(spy.ddlSqls).toHaveLength(0);
+        expect(spy.writeSqls).toHaveLength(0);
       },
       async () => {
         const { db } = createSqliteD1();
-        const spy = createSpyD1(db);
+        const spy = createSpyD1(db, { writeError });
         const res = await createFakeAdminApp(spy.db).request("/settings");
         expect(res.status).toBe(200);
-        expect(spy.ddlSqls.length).toBeGreaterThan(0);
+        expect(await res.json()).toEqual({
+          settings: { preModeration: false, danmakuEnabled: true, cooldownSeconds: 30 },
+        });
+        expect(spy.ddlSqls).toHaveLength(0);
+        expect(spy.writeSqls).toHaveLength(0);
       },
       async () => {
         const { db } = createSqliteD1();
-        const spy = createSpyD1(db);
+        const spy = createSpyD1(db, { writeError });
         const paths = await buildGuestbookMirrorPaths({
           db: spy.db,
-          locales: ["en"],
-          defaultLocale: "en",
+          locales: ["zh-CN", "en"],
+          defaultLocale: "zh-CN",
         });
-        expect(paths).toEqual(["/guestbook"]);
-        expect(spy.ddlSqls.length).toBeGreaterThan(0);
+        expect(paths).toEqual(["/guestbook", "/en/guestbook"]);
+        expect(spy.ddlSqls).toHaveLength(0);
+        expect(spy.writeSqls).toHaveLength(0);
       },
       async () => {
         const { db } = createSqliteD1();
-        const spy = createSpyD1(db);
+        const spy = createSpyD1(db, { writeError });
         let capturedPage: MirrorableSsrPageDefinition<unknown> | undefined;
         guestbookSsrPlugin.apply(
           {
@@ -1042,35 +1078,176 @@ describe("D1 read-path lazy schema & write-quota resilience", () => {
         const loaded = await capturedPage!.load!(
           {
             db: spy.db,
-            url: new URL("http://localhost/guestbook"),
+            url: new URL("http://localhost/guestbook?page=4"),
             preloadedSite: { locale: "en" },
           } as never,
           {},
         );
-        expect((loaded as { data: { total: number } }).data.total).toBe(0);
-        expect(spy.ddlSqls.length).toBeGreaterThan(0);
-      },
-      async () => {
-        const { db } = createSqliteD1();
-        const spy = createSpyD1(db);
-        const listTool = GUESTBOOK_MCP_TOOLS.find((t) => t.name === "list_guestbook_messages")!;
-        const res = await listTool.execute({}, { rawDb: spy.db, db: spy.db } as never);
-        expect((res.data as { total: number }).total).toBe(0);
-        expect(spy.ddlSqls.length).toBeGreaterThan(0);
+        expect((loaded as { data: unknown }).data).toEqual({
+          items: [],
+          total: 0,
+          page: 1,
+          pageSize: 18,
+          danmakuEnabled: true,
+        });
+        expect(spy.ddlSqls).toHaveLength(0);
+        expect(spy.writeSqls).toHaveLength(0);
       },
     ];
     for (const run of cases) {
       await run();
     }
 
-    const { db } = createSqliteD1();
-    const spy = createSpyD1(db);
+    // Non-schema errors must still propagate on read paths and in withGuestbookSchema
+    const brokenDb = {
+      prepare() {
+        return {
+          bind() {
+            return this;
+          },
+          async first() {
+            throw new Error("D1_ERROR: exceeded quota");
+          },
+          async all() {
+            throw new Error("D1_ERROR: exceeded quota");
+          },
+          async run() {
+            throw new Error("D1_ERROR: exceeded quota");
+          },
+        };
+      },
+    } as unknown as RinD1Database;
+    const pubErr = await createFakePublicApp(brokenDb).request("/messages");
+    expect(pubErr.res.status).toBe(500);
+    const adminMsgErr = await createFakeAdminApp(brokenDb).request("/messages");
+    expect(adminMsgErr.status).toBe(500);
+    const adminSettingsErr = await createFakeAdminApp(brokenDb).request("/settings");
+    expect(adminSettingsErr.status).toBe(500);
     await expect(
-      withGuestbookSchema(spy.db, async () => {
+      buildGuestbookMirrorPaths({ db: brokenDb, locales: ["en"], defaultLocale: "en" }),
+    ).rejects.toThrow("exceeded quota");
+    await expect(
+      withGuestbookSchema(brokenDb, async () => {
         throw new Error("D1_ERROR: exceeded quota");
       }),
     ).rejects.toThrow("exceeded quota");
-    expect(spy.ddlSqls).toHaveLength(0);
+  });
+
+  test("admin mutations degrade to 503 with X-Rin-Degraded and skip bookmark on D1 write quota", async () => {
+    const routesSrc = readFileSync(join(ROOT, "src/server/routes-public.ts"), "utf8");
+    expect(routesSrc).not.toContain("D1_QUOTA_ERROR_RE");
+    expect(routesSrc).toContain(
+      'import { AppError, isD1ReadOnlyOrQuotaError, validateJson } from "@openrin/server/errors";',
+    );
+
+    const { db } = createSqliteD1();
+    await ensureGuestbookTables(db);
+    const created = await createMessage(db, {
+      authorName: "Alice",
+      authorEmail: "",
+      authorUrl: "",
+      mood: "sparkle",
+      content: "Test",
+      status: "pending",
+      ipHash: "h1",
+    });
+
+    const spy = createSpyD1(db, {
+      writeError: new Error("D1_ERROR: daily row write limit exceeded"),
+    });
+    const adminApp = createFakeAdminApp(spy.db);
+    const warnings: unknown[][] = [];
+    const origWarn = console.warn;
+    console.warn = (...args: unknown[]) => {
+      warnings.push(args);
+    };
+    try {
+      const patchRes = await adminApp.request(`/messages/${created.item.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "approve" }),
+      });
+      expect(patchRes.status).toBe(503);
+      expect(patchRes.headers.get("X-Rin-Degraded")).toBe("d1-write-quota");
+      expect(patchRes.headers.get("Cache-Control")).toBe("no-store");
+      expect(patchRes.headers.get("X-Rin-Skip-D1-Bookmark")).toBe("1");
+
+      const delRes = await adminApp.request(`/messages/${created.item.id}`, {
+        method: "DELETE",
+      });
+      expect(delRes.status).toBe(503);
+      expect(delRes.headers.get("X-Rin-Degraded")).toBe("d1-write-quota");
+      expect(delRes.headers.get("X-Rin-Skip-D1-Bookmark")).toBe("1");
+
+      const putRes = await adminApp.request("/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ preModeration: true }),
+      });
+      expect(putRes.status).toBe(503);
+      expect(putRes.headers.get("X-Rin-Degraded")).toBe("d1-write-quota");
+      expect(putRes.headers.get("X-Rin-Skip-D1-Bookmark")).toBe("1");
+
+      expect(warnings.length).toBe(3);
+    } finally {
+      console.warn = origWarn;
+    }
+
+    // Non-quota error still propagates as 500
+    const unexpectedSpy = createSpyD1(db, { writeError: new Error("SQLITE_CORRUPT: disk error") });
+    const errRes = await createFakeAdminApp(unexpectedSpy.db).request(
+      `/messages/${created.item.id}`,
+      { method: "DELETE" },
+    );
+    expect(errRes.status).toBe(500);
+    expect(errRes.headers.get("X-Rin-Degraded")).toBeNull();
+  });
+
+  test("updateGuestbookSettings skips redundant D1 write when normalized settings are unchanged", async () => {
+    const { db, raw } = createSqliteD1();
+    await ensureGuestbookTables(db);
+
+    // Unchanged defaults on fresh DB skip write
+    const spy0 = createSpyD1(db);
+    const defResult = await updateGuestbookSettings(spy0.db, {
+      preModeration: false,
+      danmakuEnabled: true,
+      cooldownSeconds: 30,
+    });
+    expect(defResult).toEqual({ preModeration: false, danmakuEnabled: true, cooldownSeconds: 30 });
+    expect(spy0.writeSqls).toHaveLength(0);
+
+    // Actual change performs write
+    const spy1 = createSpyD1(db);
+    const changed = await updateGuestbookSettings(spy1.db, {
+      preModeration: true,
+      cooldownSeconds: 60,
+    });
+    expect(changed).toEqual({ preModeration: true, danmakuEnabled: true, cooldownSeconds: 60 });
+    expect(spy1.writeSqls).toHaveLength(1);
+
+    // Repeating same normalized settings skips write
+    const spy2 = createSpyD1(db);
+    const unchanged = await updateGuestbookSettings(spy2.db, { preModeration: true });
+    expect(unchanged).toEqual({ preModeration: true, danmakuEnabled: true, cooldownSeconds: 60 });
+    expect(spy2.writeSqls).toHaveLength(0);
+
+    // Corrupt row must still be overwritten/repaired even if target matches fail-closed defaults
+    raw
+      .prepare(
+        "INSERT INTO guestbook_settings (key, value_json, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json",
+      )
+      .run("config", "{corrupt-json", new Date().toISOString());
+    const spy3 = createSpyD1(db);
+    const origWarn = console.warn;
+    console.warn = () => {};
+    try {
+      const repaired = await updateGuestbookSettings(spy3.db, { preModeration: true });
+      expect(repaired).toEqual({ preModeration: true, danmakuEnabled: true, cooldownSeconds: 30 });
+      expect(spy3.writeSqls).toHaveLength(1);
+    } finally {
+      console.warn = origWarn;
+    }
   });
 
   test("POST /messages degrades to 503 with X-Rin-Degraded on D1 write-quota or read-only errors", async () => {
