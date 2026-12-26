@@ -5,8 +5,13 @@ import { defineSsrPlugin, type SsrPageDefinition } from "@openrin/plugin-kernel/
 import type { RinTheme, ThemeSiteViewModel } from "@openrin/theme-sdk";
 import { getGuestbookCopy, getGuestbookNavLabel } from "./i18n/public.ts";
 import { buildMirrorPathsForLocales, matchGuestbookPath } from "./lib/paths.ts";
-import { GUESTBOOK_PLUGIN_ID, MAX_MIRROR_PAGES, PUBLIC_PAGE_SIZE } from "./lib/types.ts";
-import { withGuestbookSchema } from "./migrations.ts";
+import {
+  DEFAULT_GUESTBOOK_SETTINGS,
+  GUESTBOOK_PLUGIN_ID,
+  MAX_MIRROR_PAGES,
+  PUBLIC_PAGE_SIZE,
+} from "./lib/types.ts";
+import { isMissingGuestbookSchemaError } from "./migrations.ts";
 import { countApprovedMessages, listPublicMessages } from "./server/repository.ts";
 import { type GuestbookPageData, renderGuestbookContent } from "./ssr/guestbook-view.tsx";
 
@@ -22,7 +27,13 @@ export type MirrorableSsrPageDefinition<TData> = SsrPageDefinition<TData> & {
 };
 
 export async function buildGuestbookMirrorPaths(ctx: MirrorPathsContext): Promise<string[]> {
-  const total = await withGuestbookSchema(ctx.db, () => countApprovedMessages(ctx.db));
+  let total: number;
+  try {
+    total = await countApprovedMessages(ctx.db);
+  } catch (err) {
+    if (!isMissingGuestbookSchemaError(err)) throw err;
+    total = 0;
+  }
   const totalPages = Math.min(
     MAX_MIRROR_PAGES,
     Math.max(1, Math.ceil(total / Math.max(1, PUBLIC_PAGE_SIZE))),
@@ -67,9 +78,19 @@ export const guestbookSsrPlugin = defineSsrPlugin({
       match: matchGuestbookPath,
       async load({ db, url, preloadedSite }, params) {
         const page = resolveRequestedPage(url, params);
-        const feed = await withGuestbookSchema(db, () =>
-          listPublicMessages(db, { page, pageSize: PUBLIC_PAGE_SIZE }),
-        );
+        let feed: Awaited<ReturnType<typeof listPublicMessages>>;
+        try {
+          feed = await listPublicMessages(db, { page, pageSize: PUBLIC_PAGE_SIZE });
+        } catch (err) {
+          if (!isMissingGuestbookSchemaError(err)) throw err;
+          feed = {
+            items: [],
+            total: 0,
+            page: 1,
+            pageSize: PUBLIC_PAGE_SIZE,
+            danmakuEnabled: DEFAULT_GUESTBOOK_SETTINGS.danmakuEnabled,
+          };
+        }
         return {
           data: {
             items: feed.items,

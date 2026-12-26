@@ -37,6 +37,11 @@
     border-color var(--rin-motion-fast, 140ms ease),
     background-color var(--rin-motion-fast, 140ms ease),
     color var(--rin-motion-fast, 140ms ease);
+
+  &:focus-visible {
+    outline: 2px solid var(--rin-accent);
+    outline-offset: 2px;
+  }
 }
 
 .rin-gb-toggle-btn {
@@ -189,6 +194,15 @@ html[data-color-mode="dark"] .rin-gb-danmaku-bullet {
   }
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .rin-gb-toggle-btn,
+  .rin-gb-write-btn,
+  .rin-gb-card,
+  [data-gb-root][data-gb-loading="true"] [data-gb-list] {
+    transition: none;
+  }
+}
+
 .rin-gb-card-head {
   min-width: 0;
 }
@@ -220,6 +234,12 @@ html[data-color-mode="dark"] .rin-gb-danmaku-bullet {
 
   &:hover {
     color: var(--rin-accent);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--rin-accent);
+    outline-offset: 2px;
+    border-radius: 0.25rem;
   }
 }
 
@@ -359,6 +379,11 @@ html[data-color-mode="dark"] .rin-gb-danmaku-bullet {
     border-color: var(--rin-accent);
     color: var(--rin-accent);
   }
+
+  &:focus-visible {
+    outline: 2px solid var(--rin-accent);
+    outline-offset: 2px;
+  }
 }
 
 .rin-gb-form {
@@ -487,6 +512,11 @@ html[data-color-mode="dark"] .rin-gb-danmaku-bullet {
     border-color: var(--rin-accent);
     background: var(--rin-surface-subtle);
   }
+
+  &:focus-visible {
+    outline: 2px solid var(--rin-accent);
+    outline-offset: 2px;
+  }
 }
 
 .rin-gb-form-actions {
@@ -503,6 +533,11 @@ html[data-color-mode="dark"] .rin-gb-danmaku-bullet {
   font-size: 0.875rem;
   font-weight: 500;
   cursor: pointer;
+
+  &:focus-visible {
+    outline: 2px solid var(--rin-accent);
+    outline-offset: 2px;
+  }
 }
 
 .rin-gb-btn-secondary {

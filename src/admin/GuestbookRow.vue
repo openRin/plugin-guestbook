@@ -171,6 +171,12 @@ const { t } = useAdminI18n();
   &:hover {
     color: var(--rin-accent);
   }
+
+  &:focus-visible {
+    outline: 2px solid var(--rin-accent);
+    outline-offset: 2px;
+    border-radius: 0.25rem;
+  }
 }
 
 .gb-admin-time {
@@ -230,6 +236,12 @@ const { t } = useAdminI18n();
   .gb-admin-actions {
     width: 100%;
     justify-content: flex-end;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gb-admin-row {
+    transition: none;
   }
 }
 </style>

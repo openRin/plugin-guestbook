@@ -8,7 +8,6 @@ export const guestbookAdmin = {
     filterAll: "All",
     filterPending: "Pending",
     filterApproved: "Approved",
-    statusApproved: "Approved",
     statusPending: "Pending",
     badgePinned: "Pinned",
     emptyTitle: "No messages yet",

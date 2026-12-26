@@ -8,7 +8,6 @@ export const guestbookAdmin = {
     filterAll: "全部",
     filterPending: "待审核",
     filterApproved: "已通过",
-    statusApproved: "已通过",
     statusPending: "待审核",
     badgePinned: "置顶",
     emptyTitle: "暂无留言",

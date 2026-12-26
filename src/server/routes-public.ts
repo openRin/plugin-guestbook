@@ -2,13 +2,14 @@ import type { RinD1Database } from "@openrin/contracts";
 import { Router } from "@openrin/contracts/router";
 import type { ServerEnv } from "@openrin/server";
 import { skipD1Bookmark } from "@openrin/server/d1-session";
-import { AppError, validateJson } from "@openrin/server/errors";
+import { AppError, isD1ReadOnlyOrQuotaError, validateJson } from "@openrin/server/errors";
 import { rateLimit } from "@openrin/server/rate-limit";
 import { registerGuestbookServerErrors } from "../i18n/errors.ts";
 import { BoundedCooldownLimiter } from "../lib/cooldown.ts";
 import {
   type CreateGuestbookMessageInput,
   CreateGuestbookMessageSchema,
+  DEFAULT_GUESTBOOK_SETTINGS,
   MAX_PUBLIC_PAGE_SIZE,
   normalizeMood,
   PUBLIC_PAGE_SIZE,
@@ -19,18 +20,8 @@ import {
   isValidOptionalHttpUrl,
   sanitizeHttpUrl,
 } from "../lib/url-and-hash.ts";
-import { withGuestbookSchema } from "../migrations.ts";
+import { isMissingGuestbookSchemaError, withGuestbookSchema } from "../migrations.ts";
 import { createMessage, getGuestbookSettings, listPublicMessages } from "./repository.ts";
-
-const D1_QUOTA_ERROR_RE =
-  /\bD1_ERROR\b.*(?:daily row (?:write|read) limit|exceeded.*(?:quota|limit)|storage limit|free tier)/i;
-const D1_READONLY_ERROR_RE =
-  /attempt to write a readonly database|SQLITE_READONLY|database is read-only|cannot write/i;
-
-function isD1ReadOnlyOrQuotaError(err: unknown): boolean {
-  const msg = err instanceof Error ? err.message : String(err ?? "");
-  return D1_QUOTA_ERROR_RE.test(msg) || D1_READONLY_ERROR_RE.test(msg);
-}
 
 export interface OptionalTurnstileService {
   verify(
@@ -64,7 +55,19 @@ export function createGuestbookPublicRoutes(
     const requestedSize = parsePositiveInt(c.req.query("pageSize"), PUBLIC_PAGE_SIZE);
     const pageSize = Math.min(MAX_PUBLIC_PAGE_SIZE, requestedSize);
 
-    const result = await withGuestbookSchema(db, () => listPublicMessages(db, { page, pageSize }));
+    let result: Awaited<ReturnType<typeof listPublicMessages>>;
+    try {
+      result = await listPublicMessages(db, { page, pageSize });
+    } catch (err) {
+      if (!isMissingGuestbookSchemaError(err)) throw err;
+      result = {
+        items: [],
+        total: 0,
+        page: 1,
+        pageSize,
+        danmakuEnabled: DEFAULT_GUESTBOOK_SETTINGS.danmakuEnabled,
+      };
+    }
     c.header("Cache-Control", "public, max-age=30, s-maxage=60");
     return c.json(result);
   });
