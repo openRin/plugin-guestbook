@@ -1,4 +1,5 @@
 import type { SupportedLocale } from "@openrin/contracts/lite";
+import { registerTranslations } from "@openrin/i18n";
 import { normalizeLocaleTag } from "@openrin/i18n/routing";
 
 export interface GuestbookPublicCopy {
@@ -194,6 +195,41 @@ export function getGuestbookCopy(locale?: string): GuestbookPublicCopy {
     return COPY_BY_LOCALE[normalized as SupportedLocale];
   }
   return COPY_ZH_CN;
+}
+
+const PUBLIC_NAV_EN = {
+  nav: {
+    guestbook: "Guestbook",
+  },
+} as const;
+
+const PUBLIC_NAV_ZH_CN = {
+  nav: {
+    guestbook: "留言板",
+  },
+} as const;
+
+const PUBLIC_NAV_ZH_TW = {
+  nav: {
+    guestbook: "留言板",
+  },
+} as const;
+
+const PUBLIC_NAV_JA = {
+  nav: {
+    guestbook: "ゲストブック",
+  },
+} as const;
+
+let publicI18nRegistered = false;
+
+export function registerGuestbookPublicI18n(): void {
+  if (publicI18nRegistered) return;
+  publicI18nRegistered = true;
+  registerTranslations("en", PUBLIC_NAV_EN);
+  registerTranslations("zh-CN", PUBLIC_NAV_ZH_CN);
+  registerTranslations("zh-TW", PUBLIC_NAV_ZH_TW);
+  registerTranslations("ja", PUBLIC_NAV_JA);
 }
 
 export function getGuestbookNavLabel(locale?: string): string {
