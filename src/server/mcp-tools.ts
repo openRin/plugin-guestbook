@@ -5,7 +5,7 @@ import {
   type GuestbookModerateAction,
   type GuestbookStatusFilter,
 } from "../lib/types.ts";
-import { ensureGuestbookTables, withGuestbookSchema } from "../migrations.ts";
+import { ensureGuestbookTables, isMissingGuestbookSchemaError } from "../migrations.ts";
 import { listAdminMessages, moderateMessage } from "./repository.ts";
 
 const MODERATION_ACTIONS: readonly GuestbookModerateAction[] = [
@@ -49,16 +49,24 @@ export const GUESTBOOK_MCP_TOOLS: readonly McpToolDefinition[] = [
         rawStatus === "approved" || rawStatus === "pending" ? rawStatus : "all";
       const rawPage = Number(args.page ?? 1);
       const rawPageSize = Number(args.pageSize ?? ADMIN_PAGE_SIZE);
-      const result = await withGuestbookSchema(db, () =>
-        listAdminMessages(db, {
-          status,
-          page: Number.isFinite(rawPage) && rawPage > 0 ? Math.floor(rawPage) : 1,
-          pageSize:
-            Number.isFinite(rawPageSize) && rawPageSize > 0
-              ? Math.min(50, Math.floor(rawPageSize))
-              : ADMIN_PAGE_SIZE,
-        }),
-      );
+      const page = Number.isFinite(rawPage) && rawPage > 0 ? Math.floor(rawPage) : 1;
+      const pageSize =
+        Number.isFinite(rawPageSize) && rawPageSize > 0
+          ? Math.min(50, Math.floor(rawPageSize))
+          : ADMIN_PAGE_SIZE;
+      let result: Awaited<ReturnType<typeof listAdminMessages>>;
+      try {
+        result = await listAdminMessages(db, { status, page, pageSize });
+      } catch (err) {
+        if (!isMissingGuestbookSchemaError(err)) throw err;
+        result = {
+          items: [],
+          total: 0,
+          page: 1,
+          pageSize,
+          counts: { all: 0, approved: 0, pending: 0 },
+        };
+      }
       return { data: result };
     },
   },

@@ -1093,6 +1093,25 @@ describe("D1 read-path lazy schema & write-quota resilience", () => {
         expect(spy.ddlSqls).toHaveLength(0);
         expect(spy.writeSqls).toHaveLength(0);
       },
+      async () => {
+        const { db } = createSqliteD1();
+        const spy = createSpyD1(db, { writeError });
+        const listTool = GUESTBOOK_MCP_TOOLS.find((t) => t.name === "list_guestbook_messages")!;
+        const mcpRes = await listTool.execute({ status: "pending", page: 2, pageSize: 15 }, {
+          rawDb: spy.db,
+          db: spy.db,
+        } as never);
+        expect(mcpRes.isError).toBeUndefined();
+        expect(mcpRes.data).toEqual({
+          items: [],
+          total: 0,
+          page: 1,
+          pageSize: 15,
+          counts: { all: 0, approved: 0, pending: 0 },
+        });
+        expect(spy.ddlSqls).toHaveLength(0);
+        expect(spy.writeSqls).toHaveLength(0);
+      },
     ];
     for (const run of cases) {
       await run();
@@ -1126,6 +1145,10 @@ describe("D1 read-path lazy schema & write-quota resilience", () => {
     await expect(
       buildGuestbookMirrorPaths({ db: brokenDb, locales: ["en"], defaultLocale: "en" }),
     ).rejects.toThrow("exceeded quota");
+    const listTool = GUESTBOOK_MCP_TOOLS.find((t) => t.name === "list_guestbook_messages")!;
+    await expect(listTool.execute({}, { rawDb: brokenDb, db: brokenDb } as never)).rejects.toThrow(
+      "exceeded quota",
+    );
     await expect(
       withGuestbookSchema(brokenDb, async () => {
         throw new Error("D1_ERROR: exceeded quota");

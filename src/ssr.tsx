@@ -3,7 +3,11 @@ import type { RinD1Database } from "@openrin/contracts";
 import type { SsrNode } from "@openrin/jsx";
 import { defineSsrPlugin, type SsrPageDefinition } from "@openrin/plugin-kernel/ssr";
 import type { RinTheme, ThemeSiteViewModel } from "@openrin/theme-sdk";
-import { getGuestbookCopy, getGuestbookNavLabel } from "./i18n/public.ts";
+import {
+  getGuestbookCopy,
+  getGuestbookNavLabel,
+  registerGuestbookPublicI18n,
+} from "./i18n/public.ts";
 import { buildMirrorPathsForLocales, matchGuestbookPath } from "./lib/paths.ts";
 import {
   DEFAULT_GUESTBOOK_SETTINGS,
@@ -52,6 +56,7 @@ export const guestbookSsrPlugin = defineSsrPlugin({
   id: GUESTBOOK_PLUGIN_ID,
   inject: { required: ["ssr"] },
   apply(ctx) {
+    registerGuestbookPublicI18n();
     const ssr = ctx.require("ssr");
 
     ctx.onDispose(
