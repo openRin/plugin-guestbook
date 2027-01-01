@@ -115,12 +115,6 @@ export function openGuestbookComposer(opts: {
   appendAll(contentGroup, contentLabel, contentInput);
 
   const turnstileSlot = makeEl("div", "rin-gb-turnstile-slot");
-  if (turnstileSiteKey) {
-    turnstileHandle = createTurnstileWidget(turnstileSiteKey, (token) => {
-      turnstileToken = token;
-    });
-    turnstileSlot.appendChild(turnstileHandle.element);
-  }
 
   const actions = makeEl("div", "rin-gb-form-actions");
   const cancelBtn = makeEl("button", "rin-gb-btn-secondary", copy.cancelLabel);
@@ -160,6 +154,8 @@ export function openGuestbookComposer(opts: {
       return;
     }
     if (turnstileSiteKey && !turnstileToken) {
+      const handle = turnstileHandle as { ensureRendered?: () => void } | null;
+      handle?.ensureRendered?.();
       showToast(copy.turnstileRequired, "error");
       return;
     }
@@ -213,5 +209,11 @@ export function openGuestbookComposer(opts: {
   });
 
   dialog.open();
+  if (turnstileSiteKey) {
+    turnstileHandle = createTurnstileWidget(turnstileSiteKey, (token) => {
+      turnstileToken = token;
+    });
+    turnstileSlot.replaceChildren(turnstileHandle.element);
+  }
   nameInput.focus();
 }
