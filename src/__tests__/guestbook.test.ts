@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { RinD1Database, RinD1PreparedStatement } from "@openrin/contracts";
 import { Router } from "@openrin/contracts/router";
 import { renderNode } from "@openrin/jsx";
+import { createKernel, normalizeInject } from "@openrin/plugin-kernel";
 import type { ServerEnv } from "@openrin/server";
 import { AppError } from "@openrin/server/errors";
 import manifest from "../../rin.plugin.json" with { type: "json" };
@@ -157,6 +158,7 @@ describe("manifest, docs, and static guardrails", () => {
     expect(manifest.serverCapabilities.routes).toEqual(["/v1/admin/guestbook", "/v1/guestbook"]);
     expect(manifest.serverCapabilities.publicReadRoutes).toEqual(["/v1/guestbook"]);
     expect(manifest.serverCapabilities.services).toEqual(["db", "router", "mcp"]);
+    expect(manifest.serverCapabilities.requiresServices).toEqual(["turnstile"]);
     expect(Object.keys(manifest.i18n).sort()).toEqual(["en", "ja", "zh-CN", "zh-TW"]);
   });
 
@@ -1337,5 +1339,111 @@ describe("D1 read-path lazy schema & write-quota resilience", () => {
     });
     expect(errRes.res.status).toBe(500);
     expect(errRes.res.headers.get("X-Rin-Degraded")).toBeNull();
+  });
+});
+
+describe("server plugin Turnstile AOT & lifecycle", () => {
+  test("server plugin declares optional turnstile injection and tracks dynamic turnstile lifecycle", async () => {
+    const injectSpec = normalizeInject(guestbookServerPlugin.inject);
+    expect(injectSpec.required).toEqual(["db", "router"]);
+    expect(injectSpec.optional).toContain("turnstile");
+
+    const { db } = createSqliteD1();
+    await ensureGuestbookTables(db);
+
+    const kernel = createKernel();
+    const root = new Router<ServerEnv>();
+    root.onError((err, c) => {
+      if (err instanceof AppError) {
+        return c.json({ error: err.code, code: err.messageKey }, err.status as 400);
+      }
+      return c.json({ error: String(err) }, 500);
+    });
+    root.use("*", async (c, next) => {
+      c.set("rawDb", db as never);
+      c.set("db", db as never);
+      c.set("user", null as never);
+      await next();
+    });
+
+    kernel.provide("db", {
+      raw: db,
+      kv: () => ({}) as never,
+      tableName: (_pluginId, name) => name,
+    });
+    kernel.provide("router", {
+      route(prefix, sub) {
+        root.route(prefix, sub as unknown as Router<ServerEnv>);
+        return () => {};
+      },
+      lazy: () => () => {},
+      use: () => () => {},
+    });
+
+    const postNote = (ip: string, token?: string) =>
+      root.fetch(
+        new Request("http://localhost/v1/guestbook/messages", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "CF-Connecting-IP": ip,
+          },
+          body: JSON.stringify({
+            authorName: "Tester",
+            content: "Dynamic turnstile lifecycle check",
+            ...(token ? { turnstileToken: token } : {}),
+          }),
+        }),
+      );
+
+    let v1Calls = 0;
+    const disposeV1 = kernel.provide("turnstile", {
+      async verify(_db, token) {
+        v1Calls += 1;
+        if (token !== "v1-token") {
+          throw new AppError("FORBIDDEN", 403, "turnstile.failed");
+        }
+      },
+      async verifyWithConfig() {},
+    });
+
+    await kernel.mount("guestbook", guestbookServerPlugin);
+    await kernel.flush();
+
+    // Initially-active turnstile is enforced
+    const blockedByV1 = await postNote("10.0.0.1", "wrong-token");
+    expect(blockedByV1.status).toBe(403);
+    expect(v1Calls).toBe(1);
+
+    // Disposing turnstile clears stale reference cleanly
+    disposeV1();
+    await kernel.flush();
+    const afterDispose = await postNote("10.0.0.2");
+    expect(afterDispose.status).toBe(201);
+    expect(v1Calls).toBe(1);
+
+    // Re-registering turnstile dynamically re-wires verification
+    let v2Calls = 0;
+    const disposeV2 = kernel.provide("turnstile", {
+      async verify(_db, token) {
+        v2Calls += 1;
+        if (token !== "v2-token") {
+          throw new AppError("FORBIDDEN", 403, "turnstile.failed");
+        }
+      },
+      async verifyWithConfig() {},
+    });
+    await kernel.flush();
+
+    const blockedByV2 = await postNote("10.0.0.3", "v1-token");
+    expect(blockedByV2.status).toBe(403);
+    expect(v2Calls).toBe(1);
+
+    const passedByV2 = await postNote("10.0.0.4", "v2-token");
+    expect(passedByV2.status).toBe(201);
+    expect(v2Calls).toBe(2);
+
+    disposeV2();
+    await kernel.disposeAll();
   });
 });

@@ -30,20 +30,25 @@ export const guestbookServerPlugin = defineServerPlugin({
     const router = ctx.require("router");
     const cooldownLimiter = new BoundedCooldownLimiter();
 
-    let turnstileService: OptionalTurnstileService | undefined =
-      typeof ctx.service === "function"
-        ? (ctx.service("turnstile" as never) as OptionalTurnstileService | undefined)
-        : undefined;
+    let injectedTurnstileService: OptionalTurnstileService | undefined;
 
-    if (!turnstileService && typeof ctx.inject === "function") {
+    if (typeof ctx.inject === "function") {
       ctx.inject(["turnstile"] as never, (tCtx) => {
         const svc = tCtx.require("turnstile" as never) as OptionalTurnstileService;
-        turnstileService = svc;
+        injectedTurnstileService = svc;
         tCtx.onDispose(() => {
-          if (turnstileService === svc) turnstileService = undefined;
+          if (injectedTurnstileService === svc) injectedTurnstileService = undefined;
         });
       });
     }
+
+    const getTurnstile = (): OptionalTurnstileService | undefined => {
+      if (typeof ctx.service === "function") {
+        const live = ctx.service("turnstile") as OptionalTurnstileService | undefined;
+        if (live !== undefined) return live;
+      }
+      return injectedTurnstileService;
+    };
 
     const mcpService = typeof ctx.service === "function" ? ctx.service("mcp") : undefined;
     if (mcpService) {
@@ -66,7 +71,7 @@ export const guestbookServerPlugin = defineServerPlugin({
       router.route(
         "/v1/guestbook",
         createGuestbookPublicRoutes(() => dbService.raw, {
-          getTurnstile: () => turnstileService,
+          getTurnstile,
           cooldownLimiter,
         }) as never,
       ),

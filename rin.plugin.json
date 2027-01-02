@@ -37,6 +37,7 @@
   "serverCapabilities": {
     "routes": ["/v1/admin/guestbook", "/v1/guestbook"],
     "publicReadRoutes": ["/v1/guestbook"],
-    "services": ["db", "router", "mcp"]
+    "services": ["db", "router", "mcp"],
+    "requiresServices": ["turnstile"]
   }
 }
